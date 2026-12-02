@@ -3,17 +3,19 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
 import '../data/mapbox_config.dart';
-import '../data/mock_data.dart';
+import '../data/transfer_order.dart';
+import '../data/trip.dart';
+import '../models/order_model.dart';
+import '../models/trip_model.dart';
 import '../widgets/brand_header.dart';
 import '../widgets/detail_info_row.dart';
 import '../widgets/mapbox_route_map.dart';
 import '../widgets/pressable.dart';
 
-/// Экран оформления заявки поверх полноэкранной интерактивной карты Mapbox:
-/// - для «Пассажиры»: 5-этапный мастер с прогресс-баром сверху;
-/// - для «Посылки», «Трал», «Трансфер»: специализированная форма с валидацией домена.
+/// Экран оформления заявки поверх карты Mapbox (L4 Задание 6: пишет в OrderModel через repository).
 class OrderFormScreen extends StatefulWidget {
   const OrderFormScreen({
     super.key,
@@ -33,8 +35,9 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   final _cargoFormKey = GlobalKey<FormState>();
 
   late String _serviceType = widget.initialServiceType;
-  int _step = 0; // 0..4 для 5 этапов услуги «Пассажиры»
+  int _step = 0;
   bool _isConfirmed = false;
+  bool _busy = false;
 
   String _originCity = MapboxConfig.moldovaCities.first;
   String _destinationCity = MapboxConfig.europeCities.first;
@@ -54,7 +57,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
 
   int _seats = 1;
   bool _hasExtraLuggage = false;
-  String _bookingMode = 'publish_order'; // publish_order | instant_regional
+  String _bookingMode = 'publish_order';
   int _selectedCarrierIdx = 0;
 
   static const List<String> _allCities = [
@@ -119,7 +122,11 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     return null;
   }
 
-  String? _validatePositiveNumber(String? value, {required String label, double max = 5000}) {
+  String? _validatePositiveNumber(
+    String? value, {
+    required String label,
+    double max = 5000,
+  }) {
     final parsed = double.tryParse(value?.trim() ?? '');
     if (parsed == null) return 'Введите число для поля «$label»';
     if (parsed <= 0) return 'Значение «$label» должно быть больше 0';
@@ -155,19 +162,92 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     context.pop();
   }
 
-  void _submitCargoOrTransferOrder() {
+  Future<void> _savePassengerOrder(Trip? selectedTrip) async {
+    final isPublish = _bookingMode == 'publish_order';
+    final extraKg =
+        _hasExtraLuggage ? (int.tryParse(_extraLuggageCtrl.text.trim()) ?? 0) : 0;
+    final unitPrice = isPublish
+        ? (double.tryParse(_desiredPriceCtrl.text.trim()) ?? 95)
+        : (selectedTrip?.priceEur ?? 110);
+
+    final draft = TransferOrder(
+      id: 0,
+      serviceType: 'passengers',
+      originCity: _originCity,
+      originAddress: _originAddressCtrl.text.trim(),
+      destinationCity: _destinationCity,
+      destinationAddress: _destAddressCtrl.text.trim(),
+      departureDate: _departureDate,
+      seats: _seats,
+      hasExtraLuggage: _hasExtraLuggage,
+      extraLuggageKg: extraKg,
+      bookingMode: _bookingMode,
+      carrierName: isPublish
+          ? 'Открытый тендер перевозчиков'
+          : (selectedTrip?.carrierName ?? 'Региональный перевозчик'),
+      priceEur: unitPrice * _seats,
+      contactPhone: _phoneCtrl.text.trim(),
+      notes: _hasExtraLuggage
+          ? '2 чемодана (40 кг) + доп. багаж $extraKg кг'
+          : 'Стандарт: 2 чемодана до 40 кг',
+      status: isPublish ? 'Ожидает предложений' : 'Подтверждена',
+    );
+
+    setState(() => _busy = true);
+    final error = await context.read<OrderModel>().add(draft);
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error)),
+      );
+      return;
+    }
+    HapticFeedback.heavyImpact();
+    setState(() => _isConfirmed = true);
+  }
+
+  Future<void> _submitCargoOrTransferOrder() async {
     if (!_cargoFormKey.currentState!.validate()) return;
-    final title = switch (_serviceType) {
-      'parcels' => 'Посылка',
-      'tral' => 'Трал (автовоз)',
-      _ => 'Трансфер в аэропорт',
-    };
+
+    final amountOrWeight = int.tryParse(_cargoWeightCtrl.text.trim()) ?? 1;
+    final price = double.tryParse(_desiredPriceCtrl.text.trim()) ?? 50;
+
+    final draft = TransferOrder(
+      id: 0,
+      serviceType: _serviceType,
+      originCity: _originCity,
+      originAddress: _originAddressCtrl.text.trim(),
+      destinationCity: _destinationCity,
+      destinationAddress: _destAddressCtrl.text.trim(),
+      departureDate: _departureDate,
+      seats: _serviceType == 'transfer' ? amountOrWeight.clamp(1, 18) : 1,
+      hasExtraLuggage: _serviceType != 'transfer',
+      extraLuggageKg: _serviceType == 'transfer' ? 0 : amountOrWeight,
+      bookingMode: 'publish_order',
+      carrierName: 'Открытый тендер перевозчиков',
+      priceEur: price,
+      contactPhone: _phoneCtrl.text.trim(),
+      notes: _notesCtrl.text.trim().isEmpty
+          ? 'Заявка оформлена через карту Mapbox'
+          : _notesCtrl.text.trim(),
+      status: 'В обработке',
+    );
+
+    setState(() => _busy = true);
+    final error = await context.read<OrderModel>().add(draft);
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error)),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '$title (${_originCity.split(',').first} → ${_destinationCity.split(',').first}) оформлена!',
-        ),
-      ),
+      const SnackBar(content: Text('Заявка сохранена в «Мои заявки»!')),
     );
     context.pop();
   }
@@ -176,16 +256,17 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final allTrips = context.watch<TripModel>().trips;
     final regionalTrips =
-        mockTrips.where((t) => t.serviceType == 'passengers').toList();
-    final selectedTrip =
-        regionalTrips[_selectedCarrierIdx.clamp(0, regionalTrips.length - 1)];
+        allTrips.where((t) => t.serviceType == 'passengers').toList();
+    final Trip? selectedTrip = regionalTrips.isEmpty
+        ? null
+        : regionalTrips[_selectedCarrierIdx.clamp(0, regionalTrips.length - 1)];
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
-          // 1. Полноэкранная интерактивная карта Mapbox
           Positioned.fill(
             child: MapboxRouteMap(
               originCity: _originCity,
@@ -194,7 +275,6 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
             ),
           ),
 
-          // 2. Верхний прогресс-бар (5 шагов для Пассажиров или заголовок услуги)
           SafeArea(
             bottom: false,
             child: Padding(
@@ -272,7 +352,6 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
             ),
           ),
 
-          // 3. Выезжающая снизу панель поверх карты Mapbox
           Align(
             alignment: Alignment.bottomCenter,
             child: ClipRRect(
@@ -358,7 +437,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     );
   }
 
-  Widget _buildPassengerStep(Trip selectedTrip, List<Trip> regionalTrips) {
+  Widget _buildPassengerStep(Trip? selectedTrip, List<Trip> regionalTrips) {
     return switch (_step) {
       0 => _buildStep1RouteAndDate(),
       1 => _buildStep2Seats(),
@@ -836,7 +915,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     );
   }
 
-  Widget _buildStep5Confirmation(Trip selectedTrip) {
+  Widget _buildStep5Confirmation(Trip? selectedTrip) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final isPublish = _bookingMode == 'publish_order';
@@ -868,8 +947,8 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
           const SizedBox(height: 8),
           Text(
             isPublish
-                ? 'Ваш ордер успешно опубликован! Перевозчики вашего региона уже получили уведомление и предложат лучшую цену.'
-                : 'Быстрая бронь у перевозчика «${selectedTrip.carrierName}» подтверждена! Команда transfer.md на связи 24/7.',
+                ? 'Ваш ордер опубликован и уже появился в «Мои заявки»! Перевозчики региона скоро предложат лучшую цену.'
+                : 'Быстрая бронь у перевозчика «${selectedTrip?.carrierName ?? "transfer.md"}» подтверждена и сохранена в «Мои заявки»!',
             style: textTheme.bodyMedium?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -881,7 +960,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
-            child: const Text('Готово'),
+            child: const Text('К списку заявок'),
           ),
         ],
       );
@@ -927,7 +1006,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
                   label: 'Способ оформления',
                   value: isPublish
                       ? 'Публикация ордера (€${_desiredPriceCtrl.text.trim()}/место)'
-                      : 'Быстрая бронь · ${selectedTrip.carrierName} (€${selectedTrip.priceEur.toStringAsFixed(0)}/место)',
+                      : 'Быстрая бронь · ${selectedTrip?.carrierName ?? "Регион"} (€${(selectedTrip?.priceEur ?? 110).toStringAsFixed(0)}/место)',
                 ),
               ],
             ),
@@ -935,21 +1014,21 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
         ),
         const SizedBox(height: 16),
         FilledButton(
-          onPressed: () {
-            HapticFeedback.heavyImpact();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Заявка подтверждена! Спасибо за выбор transfer.md'),
-              ),
-            );
-            setState(() => _isConfirmed = true);
-          },
+          onPressed: _busy ? null : () => _savePassengerOrder(selectedTrip),
           style: FilledButton.styleFrom(
             padding: const EdgeInsets.symmetric(vertical: 16),
           ),
-          child: Text(
-            isPublish ? 'Опубликовать ордер' : 'Подтвердить быструю бронь',
-          ),
+          child: _busy
+              ? const SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(
+                  isPublish
+                      ? 'Опубликовать ордер'
+                      : 'Подтвердить быструю бронь',
+                ),
         ),
       ],
     );
@@ -1082,11 +1161,17 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
           ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _submitCargoOrTransferOrder,
+            onPressed: _busy ? null : _submitCargoOrTransferOrder,
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
-            child: const Text('Оформить заявку'),
+            child: _busy
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Оформить заявку'),
           ),
         ],
       ),

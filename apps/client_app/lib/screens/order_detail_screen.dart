@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
-import '../data/mock_data.dart';
+import '../data/transfer_order.dart';
+import '../models/order_model.dart';
 import '../widgets/detail_info_row.dart';
 import '../widgets/mapbox_route_map.dart';
 import '../widgets/trip_card.dart';
 
-/// Экран деталей заявки/ордера с деструктивным действием (AlertDialog с dialogCtx и ok == true).
+/// Экран деталей заявки (L4: поиск по id в OrderModel и реальное удаление после AlertDialog).
 class OrderDetailScreen extends StatelessWidget {
   const OrderDetailScreen({super.key, required this.id});
 
@@ -18,7 +20,7 @@ class OrderDetailScreen extends StatelessWidget {
       builder: (dialogCtx) => AlertDialog(
         title: const Text('Отменить заявку?'),
         content: Text(
-          'Заявка #${order.id} (${order.originCity.split(',').first} → ${order.destinationCity.split(',').first}) будет отменена.',
+          'Заявка #${order.id} (${order.originCity.split(',').first} → ${order.destinationCity.split(',').first}) будет удалена.',
         ),
         actions: [
           TextButton(
@@ -33,26 +35,38 @@ class OrderDetailScreen extends StatelessWidget {
       ),
     );
 
-    if (ok == true && context.mounted) {
+    if (ok != true || !context.mounted) return;
+    final error = await context.read<OrderModel>().remove(order.id);
+    if (!context.mounted) return;
+    if (error != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Заявка #${order.id} отменена')),
+        SnackBar(content: Text(error)),
       );
-      context.pop();
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Заявка #${order.id} отменена')),
+    );
+    context.pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final matches = mockOrders.where((o) => o.id == id);
-    if (matches.isEmpty) {
+    final orderModel = context.watch<OrderModel>();
+    final order = orderModel.byId(id);
+
+    if (order == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Заявка')),
-        body: const Center(child: Text('Запись не существует')),
+        body: Center(
+          child: orderModel.isLoading
+              ? const CircularProgressIndicator()
+              : const Text('Заявка не существует'),
+        ),
       );
     }
-    final order = matches.first;
 
     return Scaffold(
       appBar: AppBar(
