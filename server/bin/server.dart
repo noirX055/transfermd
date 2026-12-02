@@ -5,6 +5,8 @@ import 'package:transfer_md_server/db.dart';
 import 'package:transfer_md_server/files.dart';
 import 'package:transfer_md_server/http_helpers.dart';
 import 'package:transfer_md_server/notes.dart';
+import 'package:transfer_md_server/orders.dart';
+import 'package:transfer_md_server/trips.dart';
 
 Future<void> main() async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '8080') ?? 8080;
@@ -15,6 +17,8 @@ Future<void> main() async {
   final auth = AuthModule(db, jwtSecret: jwtSecret);
   final notes = NotesModule(db);
   final files = FilesModule(db);
+  final trips = TripsModule(db);
+  final orders = OrdersModule(db);
 
   final server = await HttpServer.bind(InternetAddress.anyIPv4, port);
   stdout.writeln(
@@ -31,13 +35,11 @@ Future<void> main() async {
 
     final segs = req.uri.pathSegments;
 
-    // GET /health
     if (req.method == 'GET' && segs.length == 1 && segs[0] == 'health') {
       await sendJson(req, 200, {'status': 'ok'});
       continue;
     }
 
-    // POST /auth/register & POST /auth/login
     if (req.method == 'POST' && segs.length == 2 && segs[0] == 'auth') {
       if (segs[1] == 'register') {
         await auth.handleRegister(req);
@@ -49,7 +51,6 @@ Future<void> main() async {
       }
     }
 
-    // GET /files/{id} — раздача загруженных файлов (Image.network)
     if (req.method == 'GET' && segs.length == 2 && segs[0] == 'files') {
       final id = int.tryParse(segs[1]);
       if (id == null) {
@@ -60,20 +61,17 @@ Future<void> main() async {
       continue;
     }
 
-    // Все остальные маршруты защищены auth-middleware (JWT Bearer)
     final userId = auth.verifyRequestUserId(req);
     if (userId == null) {
       await sendError(req, 401, 'UNAUTHORIZED', 'Missing or invalid token');
       continue;
     }
 
-    // POST /files
     if (req.method == 'POST' && segs.length == 1 && segs[0] == 'files') {
       await files.handleUpload(req, userId);
       continue;
     }
 
-    // /notes & /notes/{id}
     if (segs.isNotEmpty && segs[0] == 'notes') {
       if (segs.length == 1) {
         await notes.handleCollection(req, userId);
@@ -85,6 +83,38 @@ Future<void> main() async {
           await sendError(req, 404, 'NOT_FOUND', 'Note not found');
         } else {
           await notes.handleItem(req, userId, id);
+        }
+        continue;
+      }
+    }
+
+    if (segs.isNotEmpty && segs[0] == 'trips') {
+      if (segs.length == 1) {
+        await trips.handleCollection(req, userId);
+        continue;
+      }
+      if (segs.length == 2) {
+        final id = int.tryParse(segs[1]);
+        if (id == null) {
+          await sendError(req, 404, 'NOT_FOUND', 'Trip not found');
+        } else {
+          await trips.handleItem(req, userId, id);
+        }
+        continue;
+      }
+    }
+
+    if (segs.isNotEmpty && segs[0] == 'orders') {
+      if (segs.length == 1) {
+        await orders.handleCollection(req, userId);
+        continue;
+      }
+      if (segs.length == 2) {
+        final id = int.tryParse(segs[1]);
+        if (id == null) {
+          await sendError(req, 404, 'NOT_FOUND', 'Order not found');
+        } else {
+          await orders.handleItem(req, userId, id);
         }
         continue;
       }
