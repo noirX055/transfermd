@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
 import '../data/mapbox_config.dart';
-import '../data/mock_data.dart';
+import '../data/mock_order_repository.dart';
+import '../data/mock_trip_repository.dart';
+import '../models/order_model.dart';
 import '../widgets/order_card.dart';
 
-/// Экран профиля пользователя (L3 Задание 7: диалог подтверждения выхода с dialogCtx и go).
+/// Экран профиля (L4 Задание 7.2: содержит переключатель «Симулировать сбой сети»).
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -14,6 +17,8 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  bool _simulateError = false;
+
   Future<void> _configureMapboxToken() async {
     final ctrl = TextEditingController(text: MapboxConfig.runtimeToken);
     final saved = await showDialog<String>(
@@ -48,7 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           content: Text(
             MapboxConfig.hasToken
                 ? 'Ключ Mapbox активирован'
-                : 'Ключ Mapbox очищен (используется векторная карта)',
+                : 'Ключ Mapbox очищен',
           ),
         ),
       );
@@ -85,6 +90,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final orderModel = context.watch<OrderModel>();
 
     return Scaffold(
       appBar: AppBar(
@@ -138,6 +144,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ],
                     ),
                   ),
+                  Chip(label: Text('Заявок: ${orderModel.count}')),
                 ],
               ),
             ),
@@ -149,28 +156,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
             ),
-            child: ListTile(
-              leading: Icon(Icons.map_outlined, color: scheme.primary),
-              title: const Text('Настроить токен Mapbox'),
-              subtitle: Text(
-                MapboxConfig.hasToken
-                    ? 'Активен публичный ключ pk.*'
-                    : 'Токен не задан — нажмите, чтобы вставить pk.*',
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: _configureMapboxToken,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.map_outlined, color: scheme.primary),
+                  title: const Text('Настроить токен Mapbox'),
+                  subtitle: Text(
+                    MapboxConfig.hasToken
+                        ? 'Активен публичный ключ pk.*'
+                        : 'Токен не задан — нажмите, чтобы вставить pk.*',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _configureMapboxToken,
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: Icon(
+                    Icons.wifi_off_rounded,
+                    color: _simulateError ? scheme.error : scheme.onSurfaceVariant,
+                  ),
+                  title: const Text('Симулировать сбой сети'),
+                  subtitle: const Text(
+                    'Демонстрация состояния Err + кнопки «Повторить» (L4)',
+                  ),
+                  value: _simulateError,
+                  onChanged: (value) {
+                    setState(() => _simulateError = value);
+                    context.read<MockTripRepository>().simulateError = value;
+                    context.read<MockOrderRepository>().simulateError = value;
+                  },
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 18),
-          Text(
-            'Недавняя заявка',
-            style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 10),
-          OrderCard(
-            order: mockOrders.first,
-            onTap: () => context.push('/orders/${mockOrders.first.id}'),
-          ),
+          if (orderModel.orders.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Text(
+              'Последняя активная заявка',
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 10),
+            OrderCard(
+              order: orderModel.orders.first,
+              onTap: () => context.push('/orders/${orderModel.orders.first.id}'),
+            ),
+          ],
           const SizedBox(height: 20),
           OutlinedButton.icon(
             onPressed: () => _logout(context),
