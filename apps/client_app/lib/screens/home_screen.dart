@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
-import '../data/mock_data.dart';
+import '../models/trip_model.dart';
 import '../widgets/brand_header.dart';
+import '../widgets/error_view.dart';
 import '../widgets/pressable.dart';
 import '../widgets/trip_card.dart';
 
-/// Главный экран transfer.md: приветствие клиента, баннер Sprinter,
-/// плитка из 4 услуг с едва заметными фоновыми иллюстрациями и ближайшие рейсы.
+/// Главный экран transfer.md (L4: подписан на TripModel через watch, отображает 3 состояния).
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
@@ -15,7 +16,8 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final upcomingTrips = mockTrips.take(3).toList();
+    final tripModel = context.watch<TripModel>();
+    final upcomingTrips = tripModel.trips.take(3).toList();
 
     return Scaffold(
       body: Stack(
@@ -72,15 +74,8 @@ class HomeScreen extends StatelessWidget {
               children: [
                 BrandHeader(
                   onSearchTap: () => context.go('/trips'),
-                  onActionTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Ближайший рейс Кишинёв → Мюнхен отправляется по расписанию',
-                        ),
-                      ),
-                    );
-                  },
+                  onActionTap: () => context.read<TripModel>().load(),
+                  actionIcon: Icons.refresh_rounded,
                 ),
                 const SizedBox(height: 20),
                 Text(
@@ -198,14 +193,28 @@ class HomeScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                for (var i = 0; i < upcomingTrips.length; i++) ...[
-                  TripCard(
-                    trip: upcomingTrips[i],
-                    onTap: () =>
-                        context.push('/trips/${upcomingTrips[i].id}'),
-                  ),
-                  if (i < upcomingTrips.length - 1) const SizedBox(height: 12),
-                ],
+
+                // Триада состояний C8: loading / error + retry / data
+                if (tripModel.isLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 32),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (tripModel.error != null)
+                  ErrorView(
+                    message: tripModel.error!,
+                    onRetry: () => context.read<TripModel>().load(),
+                  )
+                else
+                  for (var i = 0; i < upcomingTrips.length; i++) ...[
+                    TripCard(
+                      trip: upcomingTrips[i],
+                      onTap: () =>
+                          context.push('/trips/${upcomingTrips[i].id}'),
+                    ),
+                    if (i < upcomingTrips.length - 1)
+                      const SizedBox(height: 12),
+                  ],
               ],
             ),
           ),
