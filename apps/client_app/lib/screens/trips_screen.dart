@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/mock_data.dart';
 import '../widgets/trip_card.dart';
-import 'trip_detail_screen.dart';
 
-/// Экран каталога рейсов Молдова ↔ Европа (L2: статический список + визуальный поиск и фильтры).
+/// Экран каталога рейсов Молдова ↔ Европа (L3: переход в детали по /trips/:id без extra).
 class TripsScreen extends StatelessWidget {
   const TripsScreen({super.key});
 
@@ -81,12 +81,7 @@ class TripsScreen extends StatelessWidget {
                 final trip = mockTrips[index];
                 return TripCard(
                   trip: trip,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => TripDetailScreen(id: trip.id),
-                    ),
-                  ),
+                  onTap: () => context.push('/trips/${trip.id}'),
                 );
               },
             ),

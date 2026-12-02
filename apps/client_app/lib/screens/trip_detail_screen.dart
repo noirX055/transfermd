@@ -5,7 +5,7 @@ import '../widgets/detail_info_row.dart';
 import '../widgets/mapbox_route_map.dart';
 import '../widgets/trip_card.dart';
 
-/// Экран деталей рейса: карта маршрута Mapbox, перевозчик, остановки и условия багажа.
+/// Экран деталей рейса: получает id из пути /trips/:id (без extra) и ищет объект сам.
 class TripDetailScreen extends StatelessWidget {
   const TripDetailScreen({super.key, required this.id});
 
@@ -15,10 +15,14 @@ class TripDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final trip = mockTrips.firstWhere(
-      (t) => t.id == id,
-      orElse: () => mockTrips.first,
-    );
+    final matches = mockTrips.where((t) => t.id == id);
+    if (matches.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Рейс')),
+        body: const Center(child: Text('Запись не существует')),
+      );
+    }
+    final trip = matches.first;
 
     return Scaffold(
       appBar: AppBar(
@@ -102,7 +106,15 @@ class TripDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: () {},
+            onPressed: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Быстрая бронь у ${trip.carrierName} (€${trip.priceEur.toStringAsFixed(0)}) отправлена',
+                  ),
+                ),
+              );
+            },
             icon: const Icon(Icons.flash_on_rounded),
             label: Text(
               'Быстрая бронь за €${trip.priceEur.toStringAsFixed(0)}',

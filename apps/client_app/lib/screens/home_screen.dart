@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/mock_data.dart';
 import '../widgets/brand_header.dart';
 import '../widgets/pressable.dart';
 import '../widgets/trip_card.dart';
-import 'order_form_screen.dart';
-import 'trip_detail_screen.dart';
-import 'trips_screen.dart';
 
 /// Главный экран transfer.md: приветствие клиента, баннер Sprinter,
 /// плитка из 4 услуг с едва заметными фоновыми иллюстрациями и ближайшие рейсы.
@@ -22,7 +20,6 @@ class HomeScreen extends StatelessWidget {
     return Scaffold(
       body: Stack(
         children: [
-          // Фоновое фото Mercedes Sprinter на закате с плавным затуханием в цвет фона темы
           Positioned(
             top: 0,
             left: 0,
@@ -74,10 +71,16 @@ class HomeScreen extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
               children: [
                 BrandHeader(
-                  onSearchTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const TripsScreen()),
-                  ),
+                  onSearchTap: () => context.go('/trips'),
+                  onActionTap: () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Ближайший рейс Кишинёв → Мюнхен отправляется по расписанию',
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 20),
                 Text(
@@ -151,56 +154,28 @@ class HomeScreen extends StatelessWidget {
                       icon: Icons.airline_seat_recline_normal_rounded,
                       imageAsset: 'assets/images/tile_passengers.png',
                       isPrimary: true,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const OrderFormScreen(
-                            initialServiceType: 'passengers',
-                          ),
-                        ),
-                      ),
+                      onTap: () => context.push('/orders/new?type=passengers'),
                     ),
                     _ServiceTile(
                       title: 'Посылки',
                       subtitle: 'От двери до двери',
                       icon: Icons.inventory_2_outlined,
                       imageAsset: 'assets/images/tile_parcels.png',
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const OrderFormScreen(
-                            initialServiceType: 'parcels',
-                          ),
-                        ),
-                      ),
+                      onTap: () => context.push('/orders/new?type=parcels'),
                     ),
                     _ServiceTile(
                       title: 'Трал',
                       subtitle: 'Перевозка машин',
                       icon: Icons.directions_car_filled_outlined,
                       imageAsset: 'assets/images/tile_tral.png',
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const OrderFormScreen(
-                            initialServiceType: 'tral',
-                          ),
-                        ),
-                      ),
+                      onTap: () => context.push('/orders/new?type=tral'),
                     ),
                     _ServiceTile(
                       title: 'Трансфер',
                       subtitle: 'В аэропорт',
                       icon: Icons.flight_takeoff_rounded,
                       imageAsset: 'assets/images/tile_transfer.png',
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const OrderFormScreen(
-                            initialServiceType: 'transfer',
-                          ),
-                        ),
-                      ),
+                      onTap: () => context.push('/orders/new?type=transfer'),
                     ),
                   ],
                 ),
@@ -217,10 +192,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ),
                     TextButton(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const TripsScreen()),
-                      ),
+                      onPressed: () => context.go('/trips'),
                       child: const Text('Все рейсы'),
                     ),
                   ],
@@ -229,13 +201,8 @@ class HomeScreen extends StatelessWidget {
                 for (var i = 0; i < upcomingTrips.length; i++) ...[
                   TripCard(
                     trip: upcomingTrips[i],
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            TripDetailScreen(id: upcomingTrips[i].id),
-                      ),
-                    ),
+                    onTap: () =>
+                        context.push('/trips/${upcomingTrips[i].id}'),
                   ),
                   if (i < upcomingTrips.length - 1) const SizedBox(height: 12),
                 ],
@@ -290,7 +257,6 @@ class _ServiceTile extends StatelessWidget {
           ),
           child: Stack(
             children: [
-              // Едва заметное фоновое изображение услуги («чтоб еле видно их было»)
               Positioned(
                 right: -4,
                 top: 0,

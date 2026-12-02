@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/mock_data.dart';
 import '../widgets/order_card.dart';
-import 'order_detail_screen.dart';
-import 'order_form_screen.dart';
 
-/// Экран списка заявок и бронирований пользователя.
+/// Экран списка заявок и бронирований (L3: переход по /orders/:id и /orders/new).
 class OrdersScreen extends StatelessWidget {
   const OrdersScreen({super.key});
 
@@ -16,14 +15,7 @@ class OrdersScreen extends StatelessWidget {
         title: const Text('Мои заявки'),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const OrderFormScreen(
-              initialServiceType: 'passengers',
-            ),
-          ),
-        ),
+        onPressed: () => context.push('/orders/new?type=passengers'),
         icon: const Icon(Icons.add_location_alt_rounded),
         label: const Text('Новая заявка'),
       ),
@@ -35,12 +27,7 @@ class OrdersScreen extends StatelessWidget {
           final order = mockOrders[index];
           return OrderCard(
             order: order,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => OrderDetailScreen(id: order.id),
-              ),
-            ),
+            onTap: () => context.push('/orders/${order.id}'),
           );
         },
       ),
