@@ -1,0 +1,21 @@
+# Flutter / Dart build & tool directories
+.dart_tool/
+.packages
+build/
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/ephemeral/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Backend SQLite & runtime uploads
+server/app.db
+server/app.db-journal
+server/app.db-wal
+server/app.db-shm
+server/uploads/
