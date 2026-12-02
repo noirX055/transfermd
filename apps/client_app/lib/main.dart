@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import 'widgets/app_shell.dart';
+import 'router.dart';
 
 void main() => runApp(const TransferMdApp());
 
@@ -42,11 +42,11 @@ class TransferMdApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return MaterialApp.router(
       title: 'transfer.md',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
-      home: const AppShell(),
+      routerConfig: router,
     );
   }
 }

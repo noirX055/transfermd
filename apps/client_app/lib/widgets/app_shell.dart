@@ -1,37 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
-import '../screens/home_screen.dart';
-import '../screens/orders_screen.dart';
-import '../screens/profile_screen.dart';
-import '../screens/trips_screen.dart';
+/// Обёртка постоянных вкладок (L3 Задание 4: StatelessWidget + StatefulNavigationShell).
+class AppShell extends StatelessWidget {
+  const AppShell({
+    super.key,
+    required this.navigationShell,
+  });
 
-/// Минимальная обёртка NavigationBar для демонстрации L2 (Задание 6, вариант 2):
-/// хранит только индекс выбранной вкладки, а все экраны остаются StatelessWidget.
-class AppShell extends StatefulWidget {
-  const AppShell({super.key});
-
-  @override
-  State<AppShell> createState() => _AppShellState();
-}
-
-class _AppShellState extends State<AppShell> {
-  int _selectedIndex = 0;
-
-  static const List<Widget> _tabs = [
-    HomeScreen(),
-    TripsScreen(),
-    OrdersScreen(),
-    ProfileScreen(),
-  ];
+  final StatefulNavigationShell navigationShell;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: _tabs[_selectedIndex],
+      body: navigationShell,
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) =>
-            setState(() => _selectedIndex = index),
+        selectedIndex: navigationShell.currentIndex,
+        onDestinationSelected: (index) => navigationShell.goBranch(
+          index,
+          initialLocation: index == navigationShell.currentIndex,
+        ),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
