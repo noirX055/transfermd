@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../data/trip.dart';
 import 'pressable.dart';
 
 /// Переиспользуемый бейдж категории услуги (Пассажиры / Посылки / Трал / Трансфер).

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../data/transfer_order.dart';
 import 'pressable.dart';
 import 'trip_card.dart';
 
