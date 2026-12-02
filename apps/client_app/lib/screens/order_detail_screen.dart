@@ -1,24 +1,58 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/mock_data.dart';
 import '../widgets/detail_info_row.dart';
 import '../widgets/mapbox_route_map.dart';
 import '../widgets/trip_card.dart';
 
-/// Экран деталей заявки/ордера клиента.
+/// Экран деталей заявки/ордера с деструктивным действием (AlertDialog с dialogCtx и ok == true).
 class OrderDetailScreen extends StatelessWidget {
   const OrderDetailScreen({super.key, required this.id});
 
   final int id;
 
+  Future<void> _confirmCancel(BuildContext context, TransferOrder order) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Отменить заявку?'),
+        content: Text(
+          'Заявка #${order.id} (${order.originCity.split(',').first} → ${order.destinationCity.split(',').first}) будет отменена.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Нет, оставить'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Да, отменить'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok == true && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Заявка #${order.id} отменена')),
+      );
+      context.pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final order = mockOrders.firstWhere(
-      (o) => o.id == id,
-      orElse: () => mockOrders.first,
-    );
+    final matches = mockOrders.where((o) => o.id == id);
+    if (matches.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Заявка')),
+        body: const Center(child: Text('Запись не существует')),
+      );
+    }
+    final order = matches.first;
 
     return Scaffold(
       appBar: AppBar(
@@ -97,8 +131,8 @@ class OrderDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           OutlinedButton.icon(
-            onPressed: () {},
-            icon: const Icon(Icons.cancel_outlined),
+            onPressed: () => _confirmCancel(context, order),
+            icon: const Icon(Icons.delete_outline_rounded),
             label: const Text('Отменить заявку'),
           ),
         ],

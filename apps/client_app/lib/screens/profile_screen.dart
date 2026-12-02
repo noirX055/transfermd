@@ -1,13 +1,85 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
+import '../data/mapbox_config.dart';
 import '../data/mock_data.dart';
 import '../widgets/order_card.dart';
-import 'login_screen.dart';
-import 'order_detail_screen.dart';
 
-/// Экран профиля пользователя (Vozian Artiom · TI-235).
-class ProfileScreen extends StatelessWidget {
+/// Экран профиля пользователя (L3 Задание 7: диалог подтверждения выхода с dialogCtx и go).
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  Future<void> _configureMapboxToken() async {
+    final ctrl = TextEditingController(text: MapboxConfig.runtimeToken);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Публичный ключ Mapbox'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            labelText: 'Access Token (pk.eyJ...)',
+            hintText: 'pk.eyJ1Ijoi...',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, ctrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+
+    if (saved != null && mounted) {
+      setState(() => MapboxConfig.runtimeToken = saved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            MapboxConfig.hasToken
+                ? 'Ключ Mapbox активирован'
+                : 'Ключ Mapbox очищен (используется векторная карта)',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _logout(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Выйти из аккаунта?'),
+        content: const Text(
+          'Вы сможете снова войти в профиль transfer.md в любой момент.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Нет'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Да, выйти'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok == true && context.mounted) {
+      context.go('/login');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +142,25 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 14),
+          Card(
+            margin: EdgeInsets.zero,
+            color: scheme.surfaceContainer,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: ListTile(
+              leading: Icon(Icons.map_outlined, color: scheme.primary),
+              title: const Text('Настроить токен Mapbox'),
+              subtitle: Text(
+                MapboxConfig.hasToken
+                    ? 'Активен публичный ключ pk.*'
+                    : 'Токен не задан — нажмите, чтобы вставить pk.*',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _configureMapboxToken,
+            ),
+          ),
           const SizedBox(height: 18),
           Text(
             'Недавняя заявка',
@@ -78,19 +169,11 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 10),
           OrderCard(
             order: mockOrders.first,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => OrderDetailScreen(id: mockOrders.first.id),
-              ),
-            ),
+            onTap: () => context.push('/orders/${mockOrders.first.id}'),
           ),
           const SizedBox(height: 20),
           OutlinedButton.icon(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const LoginScreen()),
-            ),
+            onPressed: () => _logout(context),
             icon: const Icon(Icons.logout_rounded),
             label: const Text('Выйти из аккаунта'),
           ),
