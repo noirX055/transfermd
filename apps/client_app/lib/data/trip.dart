@@ -34,6 +34,44 @@ class Trip {
     required this.stops,
   });
 
+  factory Trip.fromJson(Map<String, dynamic> j) => Trip(
+        id: j['id'] as int,
+        serviceType: j['serviceType'] as String? ?? 'passengers',
+        originCity: j['originCity'] as String? ?? '',
+        destinationCity: j['destinationCity'] as String? ?? '',
+        departureDate: j['departureDate'] as String? ?? '',
+        departureTime: j['departureTime'] as String? ?? '',
+        arrivalTime: j['arrivalTime'] as String? ?? '',
+        duration: j['duration'] as String? ?? '',
+        carrierName: j['carrierName'] as String? ?? '',
+        rating: (j['rating'] as num?)?.toDouble() ?? 4.9,
+        vehicle: j['vehicle'] as String? ?? '',
+        plateNumber: j['plateNumber'] as String? ?? '',
+        priceEur: (j['priceEur'] as num?)?.toDouble() ?? 0,
+        seatsLeft: j['seatsLeft'] as int? ?? 1,
+        stops: (j['stops'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+      );
+
+  Map<String, dynamic> toJson() => {
+        'serviceType': serviceType,
+        'originCity': originCity,
+        'destinationCity': destinationCity,
+        'departureDate': departureDate,
+        'departureTime': departureTime,
+        'arrivalTime': arrivalTime,
+        'duration': duration,
+        'carrierName': carrierName,
+        'rating': rating,
+        'vehicle': vehicle,
+        'plateNumber': plateNumber,
+        'priceEur': priceEur,
+        'seatsLeft': seatsLeft,
+        'stops': stops,
+      };
+
   Trip copyWith({
     int? id,
     int? seatsLeft,

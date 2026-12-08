@@ -38,6 +38,45 @@ class TransferOrder {
     required this.status,
   });
 
+  factory TransferOrder.fromJson(Map<String, dynamic> j) => TransferOrder(
+        id: j['id'] as int,
+        serviceType: j['serviceType'] as String? ?? 'passengers',
+        originCity: j['originCity'] as String? ?? '',
+        originAddress: j['originAddress'] as String? ?? '',
+        destinationCity: j['destinationCity'] as String? ?? '',
+        destinationAddress: j['destinationAddress'] as String? ?? '',
+        departureDate: j['departureDate'] as String? ?? '',
+        seats: j['seats'] as int? ?? 1,
+        hasExtraLuggage: j['hasExtraLuggage'] as bool? ?? false,
+        extraLuggageKg: j['extraLuggageKg'] as int? ?? 0,
+        bookingMode: j['bookingMode'] as String? ?? 'publish_order',
+        carrierName: j['carrierName'] as String? ?? '',
+        priceEur: (j['priceEur'] as num?)?.toDouble() ?? 0,
+        contactPhone: j['contactPhone'] as String? ?? '',
+        notes: j['notes'] as String? ?? '',
+        imageUrl: j['imageUrl'] as String?,
+        status: j['status'] as String? ?? 'В обработке',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'serviceType': serviceType,
+        'originCity': originCity,
+        'originAddress': originAddress,
+        'destinationCity': destinationCity,
+        'destinationAddress': destinationAddress,
+        'departureDate': departureDate,
+        'seats': seats,
+        'hasExtraLuggage': hasExtraLuggage,
+        'extraLuggageKg': extraLuggageKg,
+        'bookingMode': bookingMode,
+        'carrierName': carrierName,
+        'priceEur': priceEur,
+        'contactPhone': contactPhone,
+        'notes': notes,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        'status': status,
+      };
+
   TransferOrder copyWith({
     int? id,
     String? status,
