@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
-/// Обёртка постоянных вкладок (L3 Задание 4: StatelessWidget + StatefulNavigationShell).
+import '../models/order_model.dart';
+
+/// Обёртка постоянных вкладок с живым счётчиком заявок через `Consumer<OrderModel>` (L4 Задание 2.3).
 class AppShell extends StatelessWidget {
   const AppShell({
     super.key,
@@ -20,23 +23,37 @@ class AppShell extends StatelessWidget {
           index,
           initialLocation: index == navigationShell.currentIndex,
         ),
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home_rounded),
             label: 'Главная',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.directions_bus_outlined),
             selectedIcon: Icon(Icons.directions_bus_rounded),
             label: 'Рейсы',
           ),
           NavigationDestination(
-            icon: Icon(Icons.assignment_outlined),
-            selectedIcon: Icon(Icons.assignment_rounded),
+            icon: Consumer<OrderModel>(
+              builder: (context, orders, child) => Badge(
+                isLabelVisible: orders.count > 0,
+                label: Text('${orders.count}'),
+                child: child!,
+              ),
+              child: const Icon(Icons.assignment_outlined),
+            ),
+            selectedIcon: Consumer<OrderModel>(
+              builder: (context, orders, child) => Badge(
+                isLabelVisible: orders.count > 0,
+                label: Text('${orders.count}'),
+                child: child!,
+              ),
+              child: const Icon(Icons.assignment_rounded),
+            ),
             label: 'Заявки',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
             selectedIcon: Icon(Icons.person_rounded),
             label: 'Профиль',

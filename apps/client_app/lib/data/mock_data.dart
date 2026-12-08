@@ -1,81 +1,6 @@
-// Зашитые в код реалистичные mock-данные домена transfer.md для L2/L3
-// (не менее 6–8 элементов в каждом списке).
-
-class Trip {
-  final int id;
-  final String serviceType; // passengers | parcels | tral | transfer
-  final String originCity;
-  final String destinationCity;
-  final String departureDate;
-  final String departureTime;
-  final String arrivalTime;
-  final String duration;
-  final String carrierName;
-  final double rating;
-  final String vehicle;
-  final String plateNumber;
-  final double priceEur;
-  final int seatsLeft;
-  final List<String> stops;
-
-  const Trip({
-    required this.id,
-    required this.serviceType,
-    required this.originCity,
-    required this.destinationCity,
-    required this.departureDate,
-    required this.departureTime,
-    required this.arrivalTime,
-    required this.duration,
-    required this.carrierName,
-    required this.rating,
-    required this.vehicle,
-    required this.plateNumber,
-    required this.priceEur,
-    required this.seatsLeft,
-    required this.stops,
-  });
-}
-
-class TransferOrder {
-  final int id;
-  final String serviceType; // passengers | parcels | tral | transfer
-  final String originCity;
-  final String originAddress;
-  final String destinationCity;
-  final String destinationAddress;
-  final String departureDate;
-  final int seats;
-  final bool hasExtraLuggage;
-  final int extraLuggageKg;
-  final String bookingMode; // publish_order | instant_regional
-  final String carrierName;
-  final double priceEur;
-  final String contactPhone;
-  final String notes;
-  final String? imageUrl;
-  final String status;
-
-  const TransferOrder({
-    required this.id,
-    required this.serviceType,
-    required this.originCity,
-    required this.originAddress,
-    required this.destinationCity,
-    required this.destinationAddress,
-    required this.departureDate,
-    required this.seats,
-    required this.hasExtraLuggage,
-    required this.extraLuggageKg,
-    required this.bookingMode,
-    required this.carrierName,
-    required this.priceEur,
-    required this.contactPhone,
-    required this.notes,
-    this.imageUrl,
-    required this.status,
-  });
-}
+// Seed-списки для Mock-репозиториев L4 (единственные клиенты этого файла — mock_*_repository.dart).
+import 'transfer_order.dart';
+import 'trip.dart';
 
 const List<Trip> mockTrips = [
   Trip(
@@ -189,7 +114,7 @@ const List<Trip> mockTrips = [
     departureTime: '07:00',
     arrivalTime: '03:30',
     duration: '20 ч 30 м',
-    carrierName: 'BohemiaLine · AlexandruRotaru',
+    carrierName: 'BohemiaLine · Alexandru Rotaru',
     rating: 4.7,
     vehicle: 'Mercedes-Benz Sprinter 519 Lux',
     plateNumber: 'C PR 412',

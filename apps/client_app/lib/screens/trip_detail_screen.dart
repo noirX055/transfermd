@@ -1,28 +1,43 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
-import '../data/mock_data.dart';
+import '../data/transfer_order.dart';
+import '../models/order_model.dart';
+import '../models/trip_model.dart';
 import '../widgets/detail_info_row.dart';
 import '../widgets/mapbox_route_map.dart';
 import '../widgets/trip_card.dart';
 
-/// Экран деталей рейса: получает id из пути /trips/:id (без extra) и ищет объект сам.
-class TripDetailScreen extends StatelessWidget {
+/// Экран деталей рейса (L4 Задание 4.4: ищет по id через TripModel и пишет быструю бронь в OrderModel).
+class TripDetailScreen extends StatefulWidget {
   const TripDetailScreen({super.key, required this.id});
 
   final int id;
 
   @override
+  State<TripDetailScreen> createState() => _TripDetailScreenState();
+}
+
+class _TripDetailScreenState extends State<TripDetailScreen> {
+  bool _submitting = false;
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final matches = mockTrips.where((t) => t.id == id);
-    if (matches.isEmpty) {
+    final tripModel = context.watch<TripModel>();
+    final trip = tripModel.byId(widget.id);
+
+    if (trip == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Рейс')),
-        body: const Center(child: Text('Запись не существует')),
+        body: Center(
+          child: tripModel.isLoading
+              ? const CircularProgressIndicator()
+              : const Text('Рейс не существует'),
+        ),
       );
     }
-    final trip = matches.first;
 
     return Scaffold(
       appBar: AppBar(
@@ -106,16 +121,47 @@ class TripDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Быстрая бронь у ${trip.carrierName} (€${trip.priceEur.toStringAsFixed(0)}) отправлена',
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.flash_on_rounded),
+            onPressed: _submitting
+                ? null
+                : () async {
+                    setState(() => _submitting = true);
+                    final draft = TransferOrder(
+                      id: 0,
+                      serviceType: trip.serviceType,
+                      originCity: trip.originCity,
+                      originAddress: 'Центральная точка посадки',
+                      destinationCity: trip.destinationCity,
+                      destinationAddress: 'Центральный терминал прибытия',
+                      departureDate: trip.departureDate,
+                      seats: 1,
+                      hasExtraLuggage: false,
+                      extraLuggageKg: 0,
+                      bookingMode: 'instant_regional',
+                      carrierName: trip.carrierName,
+                      priceEur: trip.priceEur,
+                      contactPhone: '+37369123456',
+                      notes: 'Быстрая бронь из карточки рейса #${trip.id}',
+                      status: 'Подтверждена',
+                    );
+                    final error = await context.read<OrderModel>().add(draft);
+                    if (!context.mounted) return;
+                    setState(() => _submitting = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          error ??
+                              'Бронь у ${trip.carrierName} добавлена в «Мои заявки»!',
+                        ),
+                      ),
+                    );
+                  },
+            icon: _submitting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.flash_on_rounded),
             label: Text(
               'Быстрая бронь за €${trip.priceEur.toStringAsFixed(0)}',
             ),
