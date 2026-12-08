@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart' hide Path;
 
 import '../data/mapbox_config.dart';
 
-/// Интерактивная карта маршрута Mapbox (Web Mercator, панорамирование и pinch-to-zoom).
-/// Использует цвета из Theme.of(context).colorScheme.
+/// Интерактивная живая API-карта маршрута (Web Mercator, панорамирование и pinch-to-zoom):
+/// - по умолчанию использует бесплатные тёмные тайлы CartoDB Dark Matter (OpenStreetMap, без ключа)
+///   и бесплатный OSRM Routing API для построения реального автомаршрута;
+/// - при наличии публичного ключа Mapbox (`pk.*`) автоматически переключается на Mapbox Dark v11.
 class MapboxRouteMap extends StatefulWidget {
   const MapboxRouteMap({
     super.key,
@@ -15,6 +19,8 @@ class MapboxRouteMap extends StatefulWidget {
     this.customAccessToken,
     this.bottomSheetPadding = 320,
     this.interactive = true,
+    this.showAttribution = true,
+    this.latOffsetOverride,
   });
 
   final String originCity;
@@ -22,6 +28,8 @@ class MapboxRouteMap extends StatefulWidget {
   final String? customAccessToken;
   final double bottomSheetPadding;
   final bool interactive;
+  final bool showAttribution;
+  final double? latOffsetOverride;
 
   @override
   State<MapboxRouteMap> createState() => _MapboxRouteMapState();
@@ -31,7 +39,7 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 3600),
+    duration: const Duration(milliseconds: 4200),
   )..repeat();
 
   List<LatLng> _routePoints = const [];
@@ -53,7 +61,7 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
   void initState() {
     super.initState();
     _fitToCurrentRoute();
-    _rebuildCurve();
+    _rebuildRoute();
   }
 
   @override
@@ -63,7 +71,7 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
         oldWidget.destinationCity != widget.destinationCity ||
         oldWidget.customAccessToken != widget.customAccessToken) {
       _fitToCurrentRoute();
-      _rebuildCurve();
+      _rebuildRoute();
     }
   }
 
@@ -77,7 +85,8 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
     final origin = MapboxConfig.coordsForCity(widget.originCity);
     final destination = MapboxConfig.coordsForCity(widget.destinationCity);
 
-    final latOffset = widget.bottomSheetPadding > 120 ? 2.4 : 0.0;
+    final latOffset =
+        widget.latOffsetOverride ?? (widget.bottomSheetPadding > 120 ? 2.4 : 0.0);
     final midLat = (origin.latitude + destination.latitude) / 2 - latOffset;
     final midLng = (origin.longitude + destination.longitude) / 2;
 
@@ -88,9 +97,9 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
     if (span < 2.5) {
       _zoom = 7.0;
     } else if (span < 6.0) {
-      _zoom = 5.7;
+      _zoom = 5.6;
     } else if (span < 14.0) {
-      _zoom = 4.7;
+      _zoom = 4.6;
     } else {
       _zoom = 4.1;
     }
@@ -100,27 +109,69 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
     );
   }
 
-  void _rebuildCurve() {
+  Future<void> _rebuildRoute() async {
     final start = MapboxConfig.coordsForCity(widget.originCity);
     final end = MapboxConfig.coordsForCity(widget.destinationCity);
+
+    // 1. Мгновенная плавная кривая до ответа сети
     const segments = 40;
     final midLat = (start.latitude + end.latitude) / 2;
     final midLng = (start.longitude + end.longitude) / 2;
     final dLng = (end.longitude - start.longitude).abs();
     final controlLat = midLat + (dLng * 0.14).clamp(0.5, 2.3);
 
-    final pts = <LatLng>[];
+    final fallback = <LatLng>[];
     for (var i = 0; i <= segments; i++) {
       final t = i / segments;
       final u = 1 - t;
-      pts.add(
+      fallback.add(
         LatLng(
           u * u * start.latitude + 2 * u * t * controlLat + t * t * end.latitude,
           u * u * start.longitude + 2 * u * t * midLng + t * t * end.longitude,
         ),
       );
     }
-    setState(() => _routePoints = pts);
+    if (mounted) {
+      setState(() => _routePoints = fallback);
+    }
+
+    // 2. Бесплатный расчёт реального автомаршрута через OSRM Public API (без ключа)
+    //    или Mapbox Directions API v5 (если указан токен pk.*)
+    try {
+      final coords =
+          '${start.longitude},${start.latitude};${end.longitude},${end.latitude}';
+      final uri = _hasMapboxToken
+          ? Uri.parse(
+              'https://api.mapbox.com/directions/v5/mapbox/driving/$coords'
+              '?geometries=geojson&overview=simplified&access_token=$_effectiveToken',
+            )
+          : Uri.parse(
+              'https://router.project-osrm.org/route/v1/driving/$coords'
+              '?overview=simplified&geometries=geojson',
+            );
+      final res = await http.get(uri).timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final routes = data['routes'] as List<dynamic>?;
+        if (routes != null && routes.isNotEmpty) {
+          final geometry = routes.first['geometry'] as Map<String, dynamic>?;
+          final raw = geometry?['coordinates'] as List<dynamic>?;
+          if (raw != null && raw.length >= 2 && mounted) {
+            final parsed = raw
+                .map(
+                  (c) => LatLng(
+                    (c[1] as num).toDouble(),
+                    (c[0] as num).toDouble(),
+                  ),
+                )
+                .toList();
+            setState(() => _routePoints = parsed);
+          }
+        }
+      }
+    } catch (_) {
+      // В оффлайн-режиме и widget-тестах остаётся плавная кривая
+    }
   }
 
   static Offset _latLngToWorld(LatLng pos, double zoom) {
@@ -141,9 +192,17 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
     return LatLng(lat.clamp(-80.0, 80.0), ((lng + 180.0) % 360.0) - 180.0);
   }
 
-  String? _mapboxTileUrl(int z, int x, int y) {
-    if (!_hasMapboxToken) return null;
-    return 'https://api.mapbox.com/styles/v1/${MapboxConfig.darkStyleId}/tiles/512/$z/$x/$y@2x?access_token=$_effectiveToken';
+  /// URL базового тайла: Mapbox Dark v11 (при наличии токена) или бесплатный Esri World Dark Gray Base (без ключа).
+  String _tileUrl(int z, int x, int y) {
+    if (_hasMapboxToken) {
+      return 'https://api.mapbox.com/styles/v1/${MapboxConfig.darkStyleId}/tiles/512/$z/$x/$y@2x?access_token=$_effectiveToken';
+    }
+    return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/$z/$y/$x';
+  }
+
+  /// URL слоя подписей городов и границ для Esri Dark Gray (бесплатно, без ключа).
+  String _labelTileUrl(int z, int x, int y) {
+    return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/$z/$y/$x';
   }
 
   @override
@@ -172,37 +231,46 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
         final topLeftWorld = centerWorld - screenCenter;
         final bottomRightWorld = centerWorld + screenCenter;
 
-        final tileWidgets = <Widget>[];
-        if (_hasMapboxToken) {
-          final int minTx = (topLeftWorld.dx / scaledTileSize).floor() - 1;
-          final int maxTx = (bottomRightWorld.dx / scaledTileSize).ceil() + 1;
-          final int minTy =
-              (topLeftWorld.dy / scaledTileSize).floor().clamp(0, maxTiles - 1);
-          final int maxTy = (bottomRightWorld.dy / scaledTileSize)
-              .ceil()
-              .clamp(0, maxTiles - 1);
+        final int minTx = (topLeftWorld.dx / scaledTileSize).floor() - 1;
+        final int maxTx = (bottomRightWorld.dx / scaledTileSize).ceil() + 1;
+        final int minTy =
+            (topLeftWorld.dy / scaledTileSize).floor().clamp(0, maxTiles - 1);
+        final int maxTy = (bottomRightWorld.dy / scaledTileSize)
+            .ceil()
+            .clamp(0, maxTiles - 1);
 
-          for (int ty = minTy; ty <= maxTy; ty++) {
-            for (int tx = minTx; tx <= maxTx; tx++) {
-              final wrappedTx = ((tx % maxTiles) + maxTiles) % maxTiles;
-              final url = _mapboxTileUrl(tileZ, wrappedTx, ty);
-              if (url == null) continue;
-              tileWidgets.add(
-                Positioned(
-                  key: ValueKey('mb-$tileZ-$wrappedTx-$ty'),
-                  left: tx * scaledTileSize - topLeftWorld.dx,
-                  top: ty * scaledTileSize - topLeftWorld.dy,
-                  width: scaledTileSize + 0.6,
-                  height: scaledTileSize + 0.6,
-                  child: Image.network(
-                    url,
-                    fit: BoxFit.fill,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
+        final tileWidgets = <Widget>[];
+        for (int ty = minTy; ty <= maxTy; ty++) {
+          for (int tx = minTx; tx <= maxTx; tx++) {
+            final wrappedTx = ((tx % maxTiles) + maxTiles) % maxTiles;
+            final url = _tileUrl(tileZ, wrappedTx, ty);
+            tileWidgets.add(
+              Positioned(
+                key: ValueKey('tile-$tileZ-$wrappedTx-$ty-$_hasMapboxToken'),
+                left: tx * scaledTileSize - topLeftWorld.dx,
+                top: ty * scaledTileSize - topLeftWorld.dy,
+                width: scaledTileSize + 0.6,
+                height: scaledTileSize + 0.6,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.network(
+                      url,
+                      fit: BoxFit.fill,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                    if (!_hasMapboxToken)
+                      Image.network(
+                        _labelTileUrl(tileZ, wrappedTx, ty),
+                        fit: BoxFit.fill,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
+                  ],
                 ),
-              );
-            }
+              ),
+            );
           }
         }
 
@@ -213,6 +281,7 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
         final mapStack = Stack(
           clipBehavior: Clip.hardEdge,
           children: [
+            // Мгновенная тёмная подложка до подгрузки тайлов
             Positioned.fill(
               child: CustomPaint(
                 painter: _DarkCartographyPainter(
@@ -223,7 +292,11 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
                 ),
               ),
             ),
+
+            // Живые бесплатные тайлы CartoDB Dark Matter (OSM) / Mapbox Dark v11
             ...tileWidgets,
+
+            // Светящаяся золотая трасса маршрута + движущийся шаттл
             Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedBuilder(
@@ -239,6 +312,8 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
                 ),
               ),
             ),
+
+            // Маркеры городов Откуда и Куда
             AnimatedBuilder(
               animation: _pulseCtrl,
               builder: (context, _) => Stack(
@@ -270,33 +345,35 @@ class _MapboxRouteMapState extends State<MapboxRouteMap>
                 ],
               ),
             ),
-            Positioned(
-              left: 14,
-              bottom: widget.bottomSheetPadding > 0
-                  ? widget.bottomSheetPadding + 10
-                  : 12,
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surface.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    _hasMapboxToken
-                        ? '© Mapbox Dark v11 · © OSM'
-                        : 'Mapbox Engine (укажите pk.* токен в Профиле)',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 10,
-                        ),
+
+            if (widget.showAttribution)
+              Positioned(
+                left: 14,
+                bottom: widget.bottomSheetPadding > 0
+                    ? widget.bottomSheetPadding + 10
+                    : 12,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      _hasMapboxToken
+                          ? '© Mapbox · © OpenStreetMap'
+                          : '© Esri Dark Gray · OSRM',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 10,
+                          ),
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         );
 
@@ -360,21 +437,6 @@ class _DarkCartographyPainter extends CustomPainter {
     for (double y = startY; y < size.height; y += step) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
-
-    final highwayPaint = Paint()
-      ..color = gridColor.withValues(alpha: 0.30)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-
-    final road = Path()
-      ..moveTo(0, size.height * 0.28)
-      ..quadraticBezierTo(
-        size.width * 0.48,
-        size.height * 0.16,
-        size.width,
-        size.height * 0.34,
-      );
-    canvas.drawPath(road, highwayPaint);
   }
 
   @override
@@ -408,10 +470,11 @@ class _RoutePolylinePainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = primaryColor.withValues(alpha: 0.28)
+        ..color = primaryColor.withValues(alpha: 0.30)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 10
         ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
     );
 
@@ -420,8 +483,9 @@ class _RoutePolylinePainter extends CustomPainter {
       Paint()
         ..color = primaryColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.6
-        ..strokeCap = StrokeCap.round,
+        ..strokeWidth = 3.4
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
     );
 
     final idx =
@@ -493,8 +557,8 @@ class _CityPin extends StatelessWidget {
           height: 15 + wave * 4,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color:
-                (isOrigin ? scheme.primary : scheme.onSurface).withValues(alpha: 0.24),
+            color: (isOrigin ? scheme.primary : scheme.onSurface)
+                .withValues(alpha: 0.24),
           ),
           alignment: Alignment.center,
           child: Container(

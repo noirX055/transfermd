@@ -34,7 +34,12 @@ void main() {
         child: const TransferMdApp(),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('transfer.md'), findsOneWidget);
+    expect(find.text('Загрузка...'), findsOneWidget);
+
+    // Проходим таймер загрузочного экрана (2350ms) -> переход на LoginScreen
+    await tester.pump(const Duration(milliseconds: 2400));
     await tester.pumpAndSettle();
 
     await tester.enterText(
@@ -43,7 +48,9 @@ void main() {
     );
     await tester.enterText(find.byType(TextFormField).at(1), 'parola123');
     await tester.tap(find.text('Войти'));
-    await tester.pumpAndSettle();
+    // На главном экране работает живая анимированная карта, поэтому делаем pump вместо pumpAndSettle
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
 
     expect(find.text('Пассажиры'), findsWidgets);
     expect(find.text('Трал'), findsWidgets);

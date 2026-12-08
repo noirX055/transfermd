@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'screens/home_screen.dart';
@@ -6,29 +7,84 @@ import 'screens/order_detail_screen.dart';
 import 'screens/order_form_screen.dart';
 import 'screens/orders_screen.dart';
 import 'screens/profile_screen.dart';
+import 'screens/splash_screen.dart';
 import 'screens/trip_detail_screen.dart';
 import 'screens/trips_screen.dart';
 import 'widgets/app_shell.dart';
 
+/// Плавная анимация перехода между экранами (fade + мягкий slide).
+CustomTransitionPage<void> _buildTransitionPage({
+  required GoRouterState state,
+  required Widget child,
+  Offset beginOffset = const Offset(0.06, 0),
+  Duration duration = const Duration(milliseconds: 280),
+}) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: duration,
+    reverseTransitionDuration: const Duration(milliseconds: 220),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: beginOffset,
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
 /// Карта маршрутов приложения transfer.md (L3):
-/// /login вне shell-а, 4 постоянные вкладки под StatefulShellRoute.indexedStack,
+/// /splash и /login вне shell-а, 4 постоянные вкладки под StatefulShellRoute.indexedStack,
 /// фиксированный маршрут 'new' строго перед ':id'.
 final GoRouter router = GoRouter(
-  initialLocation: '/login',
+  initialLocation: '/splash',
   routes: [
     GoRoute(
+      path: '/splash',
+      pageBuilder: (context, state) => _buildTransitionPage(
+        state: state,
+        child: const SplashScreen(),
+        beginOffset: Offset.zero,
+        duration: const Duration(milliseconds: 260),
+      ),
+    ),
+    GoRoute(
       path: '/login',
-      builder: (context, state) => const LoginScreen(),
+      pageBuilder: (context, state) => _buildTransitionPage(
+        state: state,
+        child: const LoginScreen(),
+        beginOffset: const Offset(0, 0.04),
+        duration: const Duration(milliseconds: 340),
+      ),
     ),
     StatefulShellRoute.indexedStack(
-      builder: (context, state, navigationShell) =>
-          AppShell(navigationShell: navigationShell),
+      pageBuilder: (context, state, navigationShell) => _buildTransitionPage(
+        state: state,
+        child: AppShell(navigationShell: navigationShell),
+        beginOffset: const Offset(0, 0.03),
+        duration: const Duration(milliseconds: 320),
+      ),
       branches: [
         StatefulShellBranch(
           routes: [
             GoRoute(
               path: '/',
-              builder: (context, state) => const HomeScreen(),
+              pageBuilder: (context, state) => _buildTransitionPage(
+                state: state,
+                child: const HomeScreen(),
+                beginOffset: Offset.zero,
+              ),
             ),
           ],
         ),
@@ -36,13 +92,21 @@ final GoRouter router = GoRouter(
           routes: [
             GoRoute(
               path: '/trips',
-              builder: (context, state) => const TripsScreen(),
+              pageBuilder: (context, state) => _buildTransitionPage(
+                state: state,
+                child: const TripsScreen(),
+                beginOffset: Offset.zero,
+              ),
               routes: [
                 GoRoute(
                   path: ':id',
-                  builder: (context, state) {
+                  pageBuilder: (context, state) {
                     final id = int.parse(state.pathParameters['id']!);
-                    return TripDetailScreen(id: id);
+                    return _buildTransitionPage(
+                      state: state,
+                      child: TripDetailScreen(id: id),
+                      beginOffset: const Offset(0.08, 0),
+                    );
                   },
                 ),
               ],
@@ -53,21 +117,40 @@ final GoRouter router = GoRouter(
           routes: [
             GoRoute(
               path: '/orders',
-              builder: (context, state) => const OrdersScreen(),
+              pageBuilder: (context, state) => _buildTransitionPage(
+                state: state,
+                child: const OrdersScreen(),
+                beginOffset: Offset.zero,
+              ),
               routes: [
                 GoRoute(
                   path: 'new',
-                  builder: (context, state) {
+                  pageBuilder: (context, state) {
                     final serviceType =
                         state.uri.queryParameters['type'] ?? 'passengers';
-                    return OrderFormScreen(initialServiceType: serviceType);
+                    final fromCity = state.uri.queryParameters['from'];
+                    final toCity = state.uri.queryParameters['to'];
+                    return _buildTransitionPage(
+                      state: state,
+                      child: OrderFormScreen(
+                        initialServiceType: serviceType,
+                        initialOriginCity: fromCity,
+                        initialDestinationCity: toCity,
+                      ),
+                      beginOffset: const Offset(0, 0.07),
+                      duration: const Duration(milliseconds: 300),
+                    );
                   },
                 ),
                 GoRoute(
                   path: ':id',
-                  builder: (context, state) {
+                  pageBuilder: (context, state) {
                     final id = int.parse(state.pathParameters['id']!);
-                    return OrderDetailScreen(id: id);
+                    return _buildTransitionPage(
+                      state: state,
+                      child: OrderDetailScreen(id: id),
+                      beginOffset: const Offset(0.08, 0),
+                    );
                   },
                 ),
               ],
@@ -78,7 +161,11 @@ final GoRouter router = GoRouter(
           routes: [
             GoRoute(
               path: '/profile',
-              builder: (context, state) => const ProfileScreen(),
+              pageBuilder: (context, state) => _buildTransitionPage(
+                state: state,
+                child: const ProfileScreen(),
+                beginOffset: Offset.zero,
+              ),
             ),
           ],
         ),

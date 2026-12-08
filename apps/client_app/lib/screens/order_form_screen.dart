@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -7,22 +5,27 @@ import 'package:provider/provider.dart';
 
 import '../data/mapbox_config.dart';
 import '../data/transfer_order.dart';
-import '../data/trip.dart';
 import '../models/order_model.dart';
-import '../models/trip_model.dart';
-import '../widgets/brand_header.dart';
-import '../widgets/detail_info_row.dart';
+import '../theme/app_theme.dart';
 import '../widgets/mapbox_route_map.dart';
 import '../widgets/pressable.dart';
+import '../widgets/sprinter_seat_map.dart';
+import '../widgets/ticket_qr_code.dart';
 
-/// Экран оформления заявки поверх карты Mapbox (L4 Задание 6: пишет в OrderModel через repository).
+/// Пошаговый экран оформления поездки и услуг transfer.md:
+/// - Пассажиры: 4 шага (Маршрут и дата -> Выбор мест Sprinter VIP 8 мест -> Данные пассажира -> Оплата и QR-билет).
+/// - Посылки / Трал / Трансфер: живая карта + ручной ввод городов и адресов отправки/прибытия + сохранение в OrderModel.
 class OrderFormScreen extends StatefulWidget {
   const OrderFormScreen({
     super.key,
     this.initialServiceType = 'passengers',
+    this.initialOriginCity,
+    this.initialDestinationCity,
   });
 
   final String initialServiceType;
+  final String? initialOriginCity;
+  final String? initialDestinationCity;
 
   @override
   State<OrderFormScreen> createState() => _OrderFormScreenState();
@@ -31,34 +34,51 @@ class OrderFormScreen extends StatefulWidget {
 class _OrderFormScreenState extends State<OrderFormScreen> {
   final _step1FormKey = GlobalKey<FormState>();
   final _step3FormKey = GlobalKey<FormState>();
-  final _step4FormKey = GlobalKey<FormState>();
   final _cargoFormKey = GlobalKey<FormState>();
 
   late String _serviceType = widget.initialServiceType;
-  int _step = 0;
-  bool _isConfirmed = false;
+  int _step = 0; // 0..3 для пассажиров
+  bool _isPaid = false;
   bool _busy = false;
 
-  String _originCity = MapboxConfig.moldovaCities.first;
-  String _destinationCity = MapboxConfig.europeCities.first;
+  late String _originCity = (widget.initialOriginCity != null &&
+          widget.initialOriginCity!.trim().isNotEmpty)
+      ? widget.initialOriginCity!.trim()
+      : 'Кишинёв, Молдова';
+  late String _destinationCity = (widget.initialDestinationCity != null &&
+          widget.initialDestinationCity!.trim().isNotEmpty)
+      ? widget.initialDestinationCity!.trim()
+      : 'Мюнхен, Германия';
   String _departureDate = 'Пт, 16 окт';
 
-  final _originAddressCtrl = TextEditingController(
-    text: 'бул. Штефан чел Маре 128',
-  );
-  final _destAddressCtrl = TextEditingController(
-    text: 'Hauptbahnhof, Центральный терминал',
-  );
-  final _phoneCtrl = TextEditingController(text: '+37369123456');
-  final _extraLuggageCtrl = TextEditingController(text: '15');
-  final _desiredPriceCtrl = TextEditingController(text: '95');
+  late final _originCityCtrl = TextEditingController(text: _originCity);
+  late final _destCityCtrl = TextEditingController(text: _destinationCity);
+  final _originAddressCtrl =
+      TextEditingController(text: 'бул. Штефан чел Маре 128');
+  final _destAddressCtrl =
+      TextEditingController(text: 'Hauptbahnhof, Центральный вокзал');
+  final _phoneCtrl = TextEditingController(text: '+373 69 123 456');
+
+  // Данные пассажира (шаг 3)
+  final _fullNameCtrl = TextEditingController(text: 'Артём Возиян');
+  final _birthDateCtrl = TextEditingController(text: '14.08.1995');
+  final _emailCtrl = TextEditingController(text: 'artemvoziyan333@gmail.com');
+
+  // Для Посылок / Трала / Трансфера
   final _cargoWeightCtrl = TextEditingController(text: '18');
+  final _desiredPriceCtrl = TextEditingController(text: '95');
   final _notesCtrl = TextEditingController();
 
-  int _seats = 1;
+  // Выбор мест в Sprinter VIP (8 мест, 1 и 2 заняты, 4 выбрано по умолчанию)
+  final Set<int> _occupiedSeats = {1, 2};
+  final Set<int> _selectedSeats = {4};
+
   bool _hasExtraLuggage = false;
-  String _bookingMode = 'publish_order';
-  int _selectedCarrierIdx = 0;
+  String _paymentMethod = 'card'; // card | apple_pay | cash
+
+  static const double _seatPriceEur = 120;
+  static const double _extraLuggageEur = 15;
+  static const String _ticketNumber = '48291';
 
   static const List<String> _allCities = [
     ...MapboxConfig.moldovaCities,
@@ -75,20 +95,35 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
 
   static const List<String> _stepTitles = [
     'Маршрут и дата',
-    'Пассажирские места',
-    'Дополнительный багаж',
-    'Ордер или быстрая бронь',
-    'Подтверждение выбора',
+    'Выбор мест',
+    'Данные пассажира',
+    'Оплата и билет',
   ];
+
+  double get _baseTotalEur => _selectedSeats.length * _seatPriceEur;
+  double get _grandTotalEur =>
+      _baseTotalEur + (_hasExtraLuggage ? _extraLuggageEur : 0);
+
+  String get _formattedSeats {
+    final sorted = _selectedSeats.toList()..sort();
+    return sorted.map((s) => s.toString().padLeft(2, '0')).join(', ');
+  }
+
+  String get _originShort => _originCity.split(',').first.trim();
+  String get _destShort => _destinationCity.split(',').first.trim();
 
   @override
   void dispose() {
+    _originCityCtrl.dispose();
+    _destCityCtrl.dispose();
     _originAddressCtrl.dispose();
     _destAddressCtrl.dispose();
     _phoneCtrl.dispose();
-    _extraLuggageCtrl.dispose();
-    _desiredPriceCtrl.dispose();
+    _fullNameCtrl.dispose();
+    _birthDateCtrl.dispose();
+    _emailCtrl.dispose();
     _cargoWeightCtrl.dispose();
+    _desiredPriceCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -99,6 +134,8 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       final tmpCity = _originCity;
       _originCity = _destinationCity;
       _destinationCity = tmpCity;
+      _originCityCtrl.text = _originCity;
+      _destCityCtrl.text = _destinationCity;
 
       final tmpAddr = _originAddressCtrl.text;
       _originAddressCtrl.text = _destAddressCtrl.text;
@@ -106,18 +143,126 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     });
   }
 
-  String? _validateRequiredAddress(String? value, String label) {
-    if (value == null || value.trim().length < 4) {
-      return 'Укажите $label (минимум 4 символа)';
+  void _toggleSeat(int seat) {
+    if (_occupiedSeats.contains(seat)) return;
+    setState(() {
+      if (_selectedSeats.contains(seat)) {
+        if (_selectedSeats.length > 1) {
+          _selectedSeats.remove(seat);
+        }
+      } else if (_selectedSeats.length < 4) {
+        _selectedSeats.add(seat);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Можно выбрать до 4 мест за раз')),
+        );
+      }
+    });
+  }
+
+  Future<void> _pickCityFromSheet({required bool isOrigin}) async {
+    final current = isOrigin ? _originCity : _destinationCity;
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF141821),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        final scheme = Theme.of(sheetCtx).colorScheme;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    isOrigin
+                        ? 'Популярные города отправления'
+                        : 'Популярные города назначения',
+                    style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _allCities.length,
+                  itemBuilder: (_, i) {
+                    final city = _allCities[i];
+                    final active = city == current;
+                    return ListTile(
+                      leading: Icon(
+                        Icons.location_on_outlined,
+                        color:
+                            active ? scheme.primary : scheme.onSurfaceVariant,
+                      ),
+                      title: Text(
+                        city,
+                        style: TextStyle(
+                          fontWeight:
+                              active ? FontWeight.w800 : FontWeight.w500,
+                          color: active ? scheme.primary : scheme.onSurface,
+                        ),
+                      ),
+                      trailing: active
+                          ? Icon(Icons.check_rounded, color: scheme.primary)
+                          : null,
+                      onTap: () => Navigator.of(sheetCtx).pop(city),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (selected != null && mounted) {
+      setState(() {
+        if (isOrigin) {
+          _originCity = selected;
+          _originCityCtrl.text = selected;
+        } else {
+          _destinationCity = selected;
+          _destCityCtrl.text = selected;
+        }
+      });
+    }
+  }
+
+  String? _validateRequired(String? value, String label, {int minLen = 3}) {
+    if (value == null || value.trim().length < minLen) {
+      return 'Укажите $label (минимум $minLen симв.)';
     }
     return null;
   }
 
   String? _validatePhone(String? value) {
-    final raw = value?.trim() ?? '';
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    final digits = (value ?? '').replaceAll(RegExp(r'\D'), '');
     if (digits.length < 8) {
-      return 'Введите корректный телефон (минимум 8 цифр)';
+      return 'Введите телефон (мин. 8 цифр)';
+    }
+    return null;
+  }
+
+  String? _validateEmail(String? value) {
+    final v = value?.trim() ?? '';
+    if (!v.contains('@') || !v.contains('.')) {
+      return 'Введите корректный e-mail';
     }
     return null;
   }
@@ -128,30 +273,15 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     double max = 5000,
   }) {
     final parsed = double.tryParse(value?.trim() ?? '');
-    if (parsed == null) return 'Введите число для поля «$label»';
-    if (parsed <= 0) return 'Значение «$label» должно быть больше 0';
-    if (parsed > max) return 'Максимум для «$label»: ${max.toStringAsFixed(0)}';
+    if (parsed == null || parsed <= 0) {
+      return 'Введите число > 0 ($label)';
+    }
+    if (parsed > max) return 'Максимум: ${max.toStringAsFixed(0)}';
     return null;
   }
 
-  void _nextPassengerStep() {
-    FocusScope.of(context).unfocus();
-    if (_step == 0 && !_step1FormKey.currentState!.validate()) return;
-    if (_step == 2 &&
-        _hasExtraLuggage &&
-        !_step3FormKey.currentState!.validate()) {
-      return;
-    }
-    if (_step == 3 &&
-        _bookingMode == 'publish_order' &&
-        !_step4FormKey.currentState!.validate()) {
-      return;
-    }
-    setState(() => _step = (_step + 1).clamp(0, 4));
-  }
-
   void _handleBack() {
-    if (_isConfirmed) {
+    if (_isPaid) {
       context.pop();
       return;
     }
@@ -162,13 +292,20 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     context.pop();
   }
 
-  Future<void> _savePassengerOrder(Trip? selectedTrip) async {
-    final isPublish = _bookingMode == 'publish_order';
-    final extraKg =
-        _hasExtraLuggage ? (int.tryParse(_extraLuggageCtrl.text.trim()) ?? 0) : 0;
-    final unitPrice = isPublish
-        ? (double.tryParse(_desiredPriceCtrl.text.trim()) ?? 95)
-        : (selectedTrip?.priceEur ?? 110);
+  void _goNextStep() {
+    FocusScope.of(context).unfocus();
+    if (_step == 0 && !_step1FormKey.currentState!.validate()) return;
+    if (_step == 2 && !_step3FormKey.currentState!.validate()) return;
+    HapticFeedback.lightImpact();
+    setState(() => _step = (_step + 1).clamp(0, 3));
+  }
+
+  Future<void> _payAndIssueTicket() async {
+    final paymentLabel = switch (_paymentMethod) {
+      'apple_pay' => 'Apple Pay',
+      'cash' => 'Наличными при посадке',
+      _ => 'Visa / Mastercard',
+    };
 
     final draft = TransferOrder(
       id: 0,
@@ -178,19 +315,16 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       destinationCity: _destinationCity,
       destinationAddress: _destAddressCtrl.text.trim(),
       departureDate: _departureDate,
-      seats: _seats,
+      seats: _selectedSeats.length,
       hasExtraLuggage: _hasExtraLuggage,
-      extraLuggageKg: extraKg,
-      bookingMode: _bookingMode,
-      carrierName: isPublish
-          ? 'Открытый тендер перевозчиков'
-          : (selectedTrip?.carrierName ?? 'Региональный перевозчик'),
-      priceEur: unitPrice * _seats,
+      extraLuggageKg: _hasExtraLuggage ? 20 : 0,
+      bookingMode: _paymentMethod == 'cash' ? 'cash_boarding' : 'paid_ticket',
+      carrierName: 'Mercedes-Benz Sprinter VIP · Рейс 4012',
+      priceEur: _grandTotalEur,
       contactPhone: _phoneCtrl.text.trim(),
-      notes: _hasExtraLuggage
-          ? '2 чемодана (40 кг) + доп. багаж $extraKg кг'
-          : 'Стандарт: 2 чемодана до 40 кг',
-      status: isPublish ? 'Ожидает предложений' : 'Подтверждена',
+      notes:
+          'Билет №$_ticketNumber · ${_fullNameCtrl.text.trim()} · Место $_formattedSeats · $paymentLabel',
+      status: _paymentMethod == 'cash' ? 'Подтверждена' : 'Оплачено · Билет выдан',
     );
 
     setState(() => _busy = true);
@@ -204,13 +338,18 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       );
       return;
     }
+
     HapticFeedback.heavyImpact();
-    setState(() => _isConfirmed = true);
+    setState(() => _isPaid = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Электронный билет №48291 сохранён в «Заявки»!'),
+      ),
+    );
   }
 
   Future<void> _submitCargoOrTransferOrder() async {
     if (!_cargoFormKey.currentState!.validate()) return;
-
     final amountOrWeight = int.tryParse(_cargoWeightCtrl.text.trim()) ?? 1;
     final price = double.tryParse(_desiredPriceCtrl.text.trim()) ?? 50;
 
@@ -230,7 +369,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       priceEur: price,
       contactPhone: _phoneCtrl.text.trim(),
       notes: _notesCtrl.text.trim().isEmpty
-          ? 'Заявка оформлена через карту Mapbox'
+          ? 'Заявка оформлена через transfer.md'
           : _notesCtrl.text.trim(),
       status: 'В обработке',
     );
@@ -246,8 +385,10 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       );
       return;
     }
+
+    HapticFeedback.mediumImpact();
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Заявка сохранена в «Мои заявки»!')),
+      const SnackBar(content: Text('Заявка сохранена в «Заявки»!')),
     );
     context.pop();
   }
@@ -256,197 +397,414 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final allTrips = context.watch<TripModel>().trips;
-    final regionalTrips =
-        allTrips.where((t) => t.serviceType == 'passengers').toList();
-    final Trip? selectedTrip = regionalTrips.isEmpty
-        ? null
-        : regionalTrips[_selectedCarrierIdx.clamp(0, regionalTrips.length - 1)];
 
     return Scaffold(
-      resizeToAvoidBottomInset: true,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: MapboxRouteMap(
-              originCity: _originCity,
-              destinationCity: _destinationCity,
-              bottomSheetPadding: 390,
-            ),
-          ),
-
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Верхняя панель с кнопкой Назад, бейджем шага и заголовком
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Column(
                 children: [
-                  CircleActionButton(
-                    icon: Icons.chevron_left_rounded,
-                    iconSize: 26,
-                    onTap: _handleBack,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _serviceType == 'passengers'
-                        ? Column(
-                            mainAxisSize: MainAxisSize.min,
+                  Row(
+                    children: [
+                      Pressable(
+                        onTap: _handleBack,
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFF171D28),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.12),
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.chevron_left_rounded,
+                            size: 24,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      if (_serviceType == 'passengers') ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.gold.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.gold.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Text(
+                            'ШАГ ${_step + 1} ИЗ 4',
+                            style: textTheme.labelSmall?.copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 10.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: scheme.primaryContainer,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      'ШАГ ${_step + 1} ИЗ 5',
-                                      style: textTheme.labelSmall?.copyWith(
-                                        color: scheme.primary,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _stepTitles[_step],
-                                      style: textTheme.titleSmall?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                _stepTitles[_step],
+                                style: textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 8),
-                              _FiveStepProgressBar(
-                                currentStep: _step,
-                                onStepTap: (idx) {
-                                  if (idx < _step && !_isConfirmed) {
-                                    setState(() => _step = idx);
-                                  }
-                                },
-                              ),
+                              if (_step == 1)
+                                Text(
+                                  'Mercedes Sprinter VIP · Рейс 4012',
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                    fontSize: 11,
+                                  ),
+                                ),
                             ],
-                          )
-                        : Text(
+                          ),
+                        ),
+                      ] else
+                        Expanded(
+                          child: Text(
                             switch (_serviceType) {
                               'parcels' => 'Отправка посылки',
                               'tral' => 'Трал · Перевозка авто',
                               _ => 'Трансфер в аэропорт',
                             },
-                            style: textTheme.titleLarge?.copyWith(
+                            style: textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w800,
+                              fontSize: 17,
                             ),
                           ),
+                        ),
+                    ],
                   ),
+                  if (_serviceType == 'passengers') ...[
+                    const SizedBox(height: 10),
+                    _StepProgressBar(
+                      currentStep: _step,
+                      onStepTap: (idx) {
+                        if (idx < _step && !_isPaid) {
+                          setState(() => _step = idx);
+                        }
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
-          ),
 
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(30),
-              ),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.74,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainer.withValues(alpha: 0.96),
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(30),
-                    ),
-                    border: Border(
-                      top: BorderSide(
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
-                      ),
+            // Основной контент с плавной анимацией смены шага/услуги
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0.05, 0),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
                     ),
                   ),
-                  child: SafeArea(
-                    top: false,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Center(
-                            child: Container(
-                              width: 42,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: scheme.outlineVariant,
-                                borderRadius: BorderRadius.circular(100),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          if (!_isConfirmed) ...[
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  for (final item in const [
-                                    ('passengers', 'Пассажиры'),
-                                    ('parcels', 'Посылки'),
-                                    ('tral', 'Трал'),
-                                    ('transfer', 'Трансфер'),
-                                  ]) ...[
-                                    ChoiceChip(
-                                      label: Text(item.$2),
-                                      selected: _serviceType == item.$1,
-                                      onSelected: (_) => setState(() {
-                                        _serviceType = item.$1;
-                                        _step = 0;
-                                      }),
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-                          if (_serviceType == 'passengers')
-                            _buildPassengerStep(selectedTrip, regionalTrips)
-                          else
-                            _buildCargoOrTransferForm(),
-                        ],
-                      ),
-                    ),
+                  child: KeyedSubtree(
+                    key: ValueKey('$_serviceType-$_step-$_isPaid'),
+                    child: _serviceType == 'passengers'
+                        ? switch (_step) {
+                            0 => _buildStep1RouteAndDate(),
+                            1 => _buildStep2Seats(),
+                            2 => _buildStep3PassengerData(),
+                            _ => _buildStep4PaymentAndTicket(),
+                          }
+                        : _buildCargoOrTransferForm(),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildPassengerStep(Trip? selectedTrip, List<Trip> regionalTrips) {
-    return switch (_step) {
-      0 => _buildStep1RouteAndDate(),
-      1 => _buildStep2Seats(),
-      2 => _buildStep3Luggage(),
-      3 => _buildStep4OrderOrRegional(regionalTrips),
-      _ => _buildStep5Confirmation(selectedTrip),
-    };
+  /// Вкладки переключения типа услуги (Пассажиры / Посылки / Трал / Трансфер)
+  Widget _buildServiceTabs() {
+    final textTheme = Theme.of(context).textTheme;
+    const tabs = [
+      ('passengers', 'Пассажиры'),
+      ('parcels', 'Посылки'),
+      ('tral', 'Трал'),
+      ('transfer', 'Трансфер'),
+    ];
+    return SizedBox(
+      height: 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: tabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final (key, label) = tabs[i];
+          final active = _serviceType == key;
+          return Pressable(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _serviceType = key;
+                _step = 0;
+                _isPaid = false;
+              });
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: const EdgeInsets.symmetric(horizontal: 15),
+              decoration: BoxDecoration(
+                gradient: active
+                    ? const LinearGradient(
+                        colors: [Color(0xFFFFE27A), Color(0xFFE6A72C)],
+                      )
+                    : null,
+                color: active ? null : const Color(0xFF151B25),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: active
+                      ? const Color(0xFFFFEEAE)
+                      : Colors.white.withValues(alpha: 0.11),
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                style: textTheme.labelMedium?.copyWith(
+                  color: active ? AppColors.goldInk : AppColors.mist,
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
+  /// Встроенная живая бесплатная API-карта (Esri Dark Gray + OSRM)
+  Widget _buildEmbeddedMap() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        height: 170,
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: MapboxRouteMap(
+          originCity: _originCity,
+          destinationCity: _destinationCity,
+          bottomSheetPadding: 0,
+          showAttribution: true,
+          latOffsetOverride: 0.15,
+        ),
+      ),
+    );
+  }
+
+  /// Групповые карточки «Откуда + адрес» и «Куда + адрес» (работают для всех 4 услуг)
+  Widget _buildRouteAddressCards({
+    required String originAddrLabel,
+    required String destAddrLabel,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      children: [
+        // Карточка «Откуда»
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          decoration: _glassCardDecoration(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Откуда (Город отправления)',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Выбрать город из списка',
+                    onPressed: () => _pickCityFromSheet(isOrigin: true),
+                    icon: Icon(
+                      Icons.list_alt_rounded,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Поменять местами',
+                    onPressed: _swapRoute,
+                    icon: Icon(
+                      Icons.swap_vert_rounded,
+                      size: 19,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              TextFormField(
+                controller: _originCityCtrl,
+                textInputAction: TextInputAction.next,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: _compactInlineDecoration(
+                  icon: Icons.location_on_rounded,
+                  iconColor: scheme.primary,
+                  hint: 'Кишинёв, Молдова',
+                ),
+                onChanged: (v) => setState(() => _originCity = v.trim()),
+                validator: (v) {
+                  if (v == null || v.trim().length < 2) {
+                    return 'Укажите город отправления';
+                  }
+                  if (v.trim().toLowerCase() ==
+                      _destCityCtrl.text.trim().toLowerCase()) {
+                    return 'Города не должны совпадать';
+                  }
+                  return null;
+                },
+              ),
+              Divider(
+                height: 16,
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+              Text(
+                originAddrLabel,
+                style: textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 2),
+              TextFormField(
+                controller: _originAddressCtrl,
+                textInputAction: TextInputAction.next,
+                style: textTheme.bodyMedium,
+                decoration: _compactInlineDecoration(
+                  icon: Icons.near_me_rounded,
+                  iconColor: scheme.onSurfaceVariant,
+                  hint: 'Улица, дом, ориентир',
+                ),
+                validator: (v) => _validateRequired(v, 'адрес отправки', minLen: 4),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        // Карточка «Куда»
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          decoration: _glassCardDecoration(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Куда (Город назначения)',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Выбрать город из списка',
+                    onPressed: () => _pickCityFromSheet(isOrigin: false),
+                    icon: Icon(
+                      Icons.list_alt_rounded,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              TextFormField(
+                controller: _destCityCtrl,
+                textInputAction: TextInputAction.next,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: _compactInlineDecoration(
+                  icon: Icons.location_on_outlined,
+                  iconColor: scheme.onSurface,
+                  hint: 'Мюнхен, Германия',
+                ),
+                onChanged: (v) => setState(() => _destinationCity = v.trim()),
+                validator: (v) {
+                  if (v == null || v.trim().length < 2) {
+                    return 'Укажите город назначения';
+                  }
+                  if (v.trim().toLowerCase() ==
+                      _originCityCtrl.text.trim().toLowerCase()) {
+                    return 'Выберите другой город назначения';
+                  }
+                  return null;
+                },
+              ),
+              Divider(
+                height: 16,
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+              Text(
+                destAddrLabel,
+                style: textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 2),
+              TextFormField(
+                controller: _destAddressCtrl,
+                textInputAction: TextInputAction.next,
+                style: textTheme.bodyMedium,
+                decoration: _compactInlineDecoration(
+                  icon: Icons.flag_outlined,
+                  iconColor: scheme.onSurfaceVariant,
+                  hint: 'Улица, дом или вокзал',
+                ),
+                validator: (v) => _validateRequired(v, 'адрес прибытия', minLen: 4),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// ШАГ 1: Маршрут и дата
   Widget _buildStep1RouteAndDate() {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -456,220 +814,248 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Откуда, куда и дата',
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              IconButton.filledTonal(
-                onPressed: _swapRoute,
-                tooltip: 'Поменять города местами',
-                icon: Icon(Icons.swap_vert_rounded, color: scheme.primary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _originCity,
-            decoration: const InputDecoration(
-              labelText: 'Город отправления (Откуда)',
-              prefixIcon: Icon(Icons.trip_origin_rounded),
-            ),
-            items: [
-              for (final city in _allCities)
-                DropdownMenuItem(value: city, child: Text(city)),
-            ],
-            onChanged: (v) {
-              if (v != null) setState(() => _originCity = v);
-            },
-            validator: (v) =>
-                v == _destinationCity ? 'Города не должны совпадать' : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _originAddressCtrl,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Адрес посадки (улица, дом)',
-              prefixIcon: Icon(Icons.my_location_rounded),
-            ),
-            validator: (v) => _validateRequiredAddress(v, 'адрес посадки'),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _destinationCity,
-            decoration: const InputDecoration(
-              labelText: 'Город назначения (Куда)',
-              prefixIcon: Icon(Icons.location_on_outlined),
-            ),
-            items: [
-              for (final city in _allCities)
-                DropdownMenuItem(value: city, child: Text(city)),
-            ],
-            onChanged: (v) {
-              if (v != null) setState(() => _destinationCity = v);
-            },
-            validator: (v) =>
-                v == _originCity ? 'Выберите другой город назначения' : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _destAddressCtrl,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Адрес высадки',
-              prefixIcon: Icon(Icons.flag_outlined),
-            ),
-            validator: (v) => _validateRequiredAddress(v, 'адрес высадки'),
+          _buildServiceTabs(),
+          const SizedBox(height: 12),
+          _buildEmbeddedMap(),
+          const SizedBox(height: 12),
+          _buildRouteAddressCards(
+            originAddrLabel: 'Адрес посадки (Улица, дом)',
+            destAddrLabel: 'Адрес высадки (Улица, дом / вокзал)',
           ),
           const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: _departureDate,
-                  decoration: const InputDecoration(
-                    labelText: 'Дата выезда',
-                    prefixIcon: Icon(Icons.calendar_today_rounded),
+                flex: 5,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
                   ),
-                  items: [
-                    for (final d in _dateChoices)
-                      DropdownMenuItem(value: d, child: Text(d)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _departureDate = v);
-                  },
+                  decoration: _glassCardDecoration(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Дата выезда',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _departureDate,
+                          isDense: true,
+                          isExpanded: true,
+                          dropdownColor: const Color(0xFF1A202D),
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          items: [
+                            for (final d in _dateChoices)
+                              DropdownMenuItem(value: d, child: Text(d)),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _departureDate = v);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: TextFormField(
-                  controller: _phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.done,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[0-9+\-\s]')),
-                  ],
-                  decoration: const InputDecoration(
-                    labelText: 'Телефон',
-                    prefixIcon: Icon(Icons.phone_outlined),
+                flex: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
                   ),
-                  validator: _validatePhone,
+                  decoration: _glassCardDecoration(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Номер телефона',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      TextFormField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(
+                            RegExp(r'[0-9+\-\s]'),
+                          ),
+                        ],
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(vertical: 2),
+                        ),
+                        validator: _validatePhone,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _nextPassengerStep,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-            child: const Text('Далее: Выбор мест'),
+          _GoldCtaButton(
+            label: 'Далее: Выбор мест',
+            onTap: _goNextStep,
           ),
         ],
       ),
     );
   }
 
+  /// ШАГ 2: Выбор рейса и мест (Mercedes-Benz Sprinter VIP · 8 мест · схема 2 + 3 + 3)
   Widget _buildStep2Seats() {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final count = _selectedSeats.length;
+    final paxLabel = count == 1 ? '1 пассажир' : '$count пассажира';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Количество пассажирских мест',
-          style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Укажите, сколько мест нужно забронировать в салоне',
-          style: textTheme.bodyMedium?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Card(
-          margin: EdgeInsets.zero,
-          color: scheme.surfaceContainerHigh,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                IconButton.filled(
-                  onPressed:
-                      _seats > 1 ? () => setState(() => _seats--) : null,
-                  icon: const Icon(Icons.remove_rounded),
-                ),
-                Column(
+        // Карточка рейса
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: _glassCardDecoration(),
+          child: Row(
+            children: [
+              Icon(Icons.location_on_rounded, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$_seats',
-                      style: textTheme.displaySmall?.copyWith(
-                        color: scheme.primary,
+                      '$_originShort → $_destShort · $_departureDate',
+                      style: textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      _seats == 1
-                          ? '1 пассажирское место'
-                          : _seats <= 4
-                              ? '$_seats пассажирских места'
-                              : '$_seats пассажирских мест',
-                      style: textTheme.bodySmall?.copyWith(
+                      'Рейс 4012 · Прямой VIP-маршрут',
+                      style: textTheme.labelSmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
                   ],
                 ),
-                IconButton.filled(
-                  onPressed:
-                      _seats < 8 ? () => setState(() => _seats++) : null,
-                  icon: const Icon(Icons.add_rounded),
-                ),
-              ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Center(
+          child: Text(
+            'Микроавтобус (8 мест) • Схема 2 + 3 + 3',
+            style: textTheme.labelMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
+        const SizedBox(height: 10),
+
+        // Интерактивная схема салона Sprinter VIP
+        SprinterSeatMap(
+          selectedSeats: _selectedSeats,
+          occupiedSeats: _occupiedSeats,
+          onToggleSeat: _toggleSeat,
+        ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            for (final count in [1, 2, 3, 4]) ...[
+
+        // Подпись авто + удобства
+        Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF151B25),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+            child: Text(
+              'Mercedes-Benz Sprinter • 8 мест • VIP',
+              style: textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: _glassCardDecoration(),
+          child: const Wrap(
+            alignment: WrapAlignment.spaceEvenly,
+            spacing: 12,
+            runSpacing: 6,
+            children: [
+              _AmenityTag(icon: Icons.wifi_rounded, label: 'Wi-Fi'),
+              _AmenityTag(icon: Icons.ac_unit_rounded, label: 'AC'),
+              _AmenityTag(icon: Icons.usb_rounded, label: 'USB'),
+              _AmenityTag(icon: Icons.bolt_rounded, label: '220V'),
+              _AmenityTag(icon: Icons.luggage_rounded, label: 'Багаж'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Итог выбора мест
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: _glassCardDecoration(),
+          child: Row(
+            children: [
+              Icon(Icons.person_rounded, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
               Expanded(
-                child: ChoiceChip(
-                  label: Center(child: Text('$count')),
-                  selected: _seats == count,
-                  onSelected: (_) => setState(() => _seats = count),
+                child: Text(
+                  '$paxLabel • Место $_formattedSeats',
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-              if (count < 4) const SizedBox(width: 8),
+              Text(
+                '${_baseTotalEur.toStringAsFixed(0)} €',
+                style: textTheme.titleMedium?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ],
-          ],
-        ),
-        const SizedBox(height: 18),
-        FilledButton(
-          onPressed: _nextPassengerStep,
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 16),
           ),
-          child: const Text('Далее: Багаж'),
+        ),
+        const SizedBox(height: 14),
+        _GoldCtaButton(
+          label: 'Далее: Данные пассажира',
+          onTap: _goNextStep,
         ),
       ],
     );
   }
 
-  Widget _buildStep3Luggage() {
+  /// ШАГ 3: Данные пассажира и багаж
+  Widget _buildStep3PassengerData() {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -678,367 +1064,535 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Имеется ли доп. багаж?',
-            style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 10),
           Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: scheme.primary.withValues(alpha: 0.5)),
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: _glassCardDecoration(),
             child: Row(
               children: [
-                Icon(Icons.luggage_rounded, color: scheme.primary),
-                const SizedBox(width: 12),
+                Icon(Icons.location_on_rounded, size: 17, color: scheme.primary),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'В стоимость билета входит 2 чемодана общим весом 40 кг.',
+                    '$_originShort → $_destShort • Место $_formattedSeats',
                     style: textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 14),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(
-                value: false,
-                icon: Icon(Icons.check_circle_outline_rounded),
-                label: Text('Нет (до 40 кг)'),
+
+          TextFormField(
+            controller: _fullNameCtrl,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Фамилия и имя',
+              prefixIcon: Icon(Icons.person_outline_rounded),
+            ),
+            validator: (v) => _validateRequired(v, 'фамилию и имя'),
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _birthDateCtrl,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Дата рождения',
+              hintText: 'ДД.ММ.ГГГГ',
+              prefixIcon: Icon(Icons.cake_outlined),
+            ),
+            validator: (v) => _validateRequired(v, 'дату рождения', minLen: 6),
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _phoneCtrl,
+            keyboardType: TextInputType.phone,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Телефон',
+              prefixIcon: Icon(Icons.phone_outlined),
+            ),
+            validator: _validatePhone,
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _emailCtrl,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(
+              labelText: 'E-mail (для отправки билета)',
+              prefixIcon: Icon(Icons.alternate_email_rounded),
+            ),
+            validator: _validateEmail,
+          ),
+          const SizedBox(height: 18),
+
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Багаж и кладь',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
-              ButtonSegment(
-                value: true,
-                icon: Icon(Icons.add_box_outlined),
-                label: Text('Да, имеется'),
+              Text(
+                'ADDITIONAL',
+                style: textTheme.labelSmall?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.8,
+                ),
               ),
             ],
-            selected: {_hasExtraLuggage},
-            onSelectionChanged: (s) =>
-                setState(() => _hasExtraLuggage = s.first),
           ),
-          if (_hasExtraLuggage) ...[
-            const SizedBox(height: 14),
-            TextFormField(
-              controller: _extraLuggageCtrl,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                labelText: 'Общий вес доп. багажа (кг)',
-                suffixText: 'кг',
-                prefixIcon: Icon(Icons.scale_outlined),
-              ),
-              validator: (v) => _validatePositiveNumber(
-                v,
-                label: 'вес доп. багажа',
-                max: 200,
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          FilledButton(
-            onPressed: _nextPassengerStep,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-            child: const Text('Далее: Способ бронирования'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStep4OrderOrRegional(List<Trip> regionalTrips) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final isPublish = _bookingMode == 'publish_order';
-
-    return Form(
-      key: _step4FormKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Публикация ордера или быстрая бронь',
-            style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            margin: EdgeInsets.zero,
-            color: isPublish
-                ? scheme.primaryContainer.withValues(alpha: 0.4)
-                : scheme.surfaceContainerHigh,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: BorderSide(
-                color: isPublish ? scheme.primary : scheme.outlineVariant,
-                width: isPublish ? 1.6 : 1,
-              ),
-            ),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () => setState(() => _bookingMode = 'publish_order'),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.gavel_rounded, color: scheme.primary),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Опубликовать свой ордер для лучшей цены',
-                            style: textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: _glassCardDecoration(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Ручная кладь',
+                        style: textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
-                        Icon(
-                          isPublish
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_off_rounded,
-                          color: scheme.primary,
-                        ),
-                      ],
-                    ),
-                    if (isPublish) ...[
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _desiredPriceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Желаемая цена за место (EUR)',
-                          prefixIcon: Icon(Icons.euro_rounded),
-                        ),
-                        validator: (v) => _validatePositiveNumber(
-                          v,
-                          label: 'цена ордера',
-                          max: 1000,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'бесплатно',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: _glassCardDecoration(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Основной багаж',
+                        style: textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Включено (до 20 кг)',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
-          Card(
-            margin: EdgeInsets.zero,
-            color: !isPublish
-                ? scheme.primaryContainer.withValues(alpha: 0.4)
-                : scheme.surfaceContainerHigh,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: BorderSide(
-                color: !isPublish ? scheme.primary : scheme.outlineVariant,
-                width: !isPublish ? 1.6 : 1,
-              ),
-            ),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () => setState(() => _bookingMode = 'instant_regional'),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.flash_on_rounded, color: scheme.primary),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Быстрая бронь у перевозчиков из вашего региона',
-                            style: textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          !isPublish
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_off_rounded,
-                          color: scheme.primary,
-                        ),
-                      ],
-                    ),
-                    if (!isPublish) ...[
-                      const SizedBox(height: 10),
-                      for (var i = 0;
-                          i < regionalTrips.take(3).length;
-                          i++) ...[
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          leading: Icon(
-                            _selectedCarrierIdx == i
-                                ? Icons.check_circle_rounded
-                                : Icons.circle_outlined,
-                            color: _selectedCarrierIdx == i
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                          ),
-                          onTap: () => setState(() => _selectedCarrierIdx = i),
-                          title: Text(regionalTrips[i].carrierName),
-                          subtitle: Text(
-                            '${regionalTrips[i].vehicle} · €${regionalTrips[i].priceEur.toStringAsFixed(0)}/место',
-                          ),
-                        ),
-                      ],
-                    ],
-                  ],
+
+          // Переключатель доп. багажа (+15 €)
+          Pressable(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _hasExtraLuggage = !_hasExtraLuggage);
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: _hasExtraLuggage
+                    ? AppColors.gold.withValues(alpha: 0.14)
+                    : const Color(0xFF151B25),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: _hasExtraLuggage
+                      ? scheme.primary
+                      : AppColors.gold.withValues(alpha: 0.45),
+                  width: _hasExtraLuggage ? 1.5 : 1,
                 ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Дополнительный багаж • +15 €',
+                          style: textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: _hasExtraLuggage
+                                ? scheme.primary
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        _hasExtraLuggage
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        color: scheme.primary,
+                      ),
+                    ],
+                  ),
+                  Text(
+                    '+1 место до 20 кг',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _hasExtraLuggage
+                          ? '✓ Доп. багаж добавлен (+15 €)'
+                          : '+ Добавить доп. багаж (+15 €)',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _nextPassengerStep,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-            child: const Text('Далее: Подтверждение'),
+          _GoldCtaButton(
+            label: 'Далее: Оплата заказа',
+            onTap: _goNextStep,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildStep5Confirmation(Trip? selectedTrip) {
+  /// ШАГ 4: Подтверждение, способ оплаты и электронный QR-билет
+  Widget _buildStep4PaymentAndTicket() {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final isPublish = _bookingMode == 'publish_order';
-    final extraKg = int.tryParse(_extraLuggageCtrl.text.trim()) ?? 0;
-
-    if (_isConfirmed) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Center(
-            child: CircleAvatar(
-              radius: 34,
-              backgroundColor: scheme.primary,
-              child: Icon(
-                Icons.favorite_rounded,
-                size: 34,
-                color: scheme.onPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Спасибо, что выбрали нашу команду!',
-            style: textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            isPublish
-                ? 'Ваш ордер опубликован и уже появился в «Мои заявки»! Перевозчики региона скоро предложат лучшую цену.'
-                : 'Быстрая бронь у перевозчика «${selectedTrip?.carrierName ?? "transfer.md"}» подтверждена и сохранена в «Мои заявки»!',
-            style: textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: () => context.pop(),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-            child: const Text('К списку заявок'),
-          ),
-        ],
-      );
-    }
+    final luggageSummary = _hasExtraLuggage
+        ? '1 место + 1 доп. место (до 40 кг)'
+        : 'Ручная кладь + 1 место (до 20 кг)';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Подтверждение выбора',
-          style: textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          margin: EdgeInsets.zero,
-          color: scheme.surfaceContainerHigh,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+        // Карточка электронного билета
+        Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: const Color(0xFF151C27),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: _isPaid
+                  ? scheme.primary.withValues(alpha: 0.7)
+                  : Colors.white.withValues(alpha: 0.13),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: (_isPaid ? AppColors.gold : Colors.black)
+                    .withValues(alpha: 0.2),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.confirmation_number_outlined,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Электронный билет №$_ticketNumber',
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  if (_isPaid)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A4231),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        'АКТИВЕН',
+                        style: TextStyle(
+                          color: Color(0xFF7DDCB0),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Divider(
+                height: 20,
+                color: Colors.white.withValues(alpha: 0.10),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _originShort,
+                          style: textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          '$_departureDate, 07:30',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    color: scheme.primary,
+                    size: 18,
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          _destShort,
+                          style: textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                          textAlign: TextAlign.right,
+                        ),
+                        Text(
+                          'Прибытие · VIP',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _TicketInfoLine(
+                icon: Icons.person_outline_rounded,
+                text: _fullNameCtrl.text.trim(),
+              ),
+              const SizedBox(height: 4),
+              _TicketInfoLine(
+                icon: Icons.event_seat_outlined,
+                text: 'Место $_formattedSeats · Mercedes Sprinter VIP',
+              ),
+              const SizedBox(height: 4),
+              _TicketInfoLine(
+                icon: Icons.luggage_outlined,
+                text: 'Багаж: $luggageSummary',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        if (!_isPaid) ...[
+          // Выбор способа оплаты
+          _PaymentOptionTile(
+            title: 'Visa / Mastercard',
+            selected: _paymentMethod == 'card',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                DetailInfoRow(
-                  icon: Icons.route_rounded,
-                  label: 'Маршрут и дата',
-                  value:
-                      '${_originCity.split(',').first} → ${_destinationCity.split(',').first} · $_departureDate',
-                  subValue:
-                      '${_originAddressCtrl.text.trim()} → ${_destAddressCtrl.text.trim()}',
+                Text(
+                  'VISA',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: const Color(0xFF7FA6FF),
+                    fontWeight: FontWeight.w900,
+                    fontStyle: FontStyle.italic,
+                  ),
                 ),
-                const Divider(height: 20),
-                DetailInfoRow(
-                  icon: Icons.airline_seat_recline_normal_rounded,
-                  label: 'Места и багаж',
-                  value: _hasExtraLuggage
-                      ? 'Мест: $_seats · 2 чемодана (40 кг) + доп. $extraKg кг'
-                      : 'Мест: $_seats · 2 чемодана общим весом до 40 кг',
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 24,
+                  height: 14,
+                  child: Stack(
+                    children: [
+                      const Positioned(
+                        left: 0,
+                        child: CircleAvatar(
+                          radius: 7,
+                          backgroundColor: Color(0xFFEB001B),
+                        ),
+                      ),
+                      Positioned(
+                        left: 9,
+                        child: CircleAvatar(
+                          radius: 7,
+                          backgroundColor:
+                              const Color(0xFFF79E1B).withValues(alpha: 0.9),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                const Divider(height: 20),
-                DetailInfoRow(
-                  icon: isPublish ? Icons.gavel_rounded : Icons.flash_on_rounded,
-                  label: 'Способ оформления',
-                  value: isPublish
-                      ? 'Публикация ордера (€${_desiredPriceCtrl.text.trim()}/место)'
-                      : 'Быстрая бронь · ${selectedTrip?.carrierName ?? "Регион"} (€${(selectedTrip?.priceEur ?? 110).toStringAsFixed(0)}/место)',
+              ],
+            ),
+            onTap: () => setState(() => _paymentMethod = 'card'),
+          ),
+          const SizedBox(height: 8),
+          _PaymentOptionTile(
+            title: 'Apple Pay',
+            selected: _paymentMethod == 'apple_pay',
+            trailing: const Icon(Icons.apple_rounded, size: 22),
+            onTap: () => setState(() => _paymentMethod = 'apple_pay'),
+          ),
+          const SizedBox(height: 8),
+          _PaymentOptionTile(
+            title: 'Наличными при посадке',
+            selected: _paymentMethod == 'cash',
+            trailing: Icon(
+              Icons.payments_outlined,
+              size: 20,
+              color: scheme.onSurfaceVariant,
+            ),
+            onTap: () => setState(() => _paymentMethod = 'cash'),
+          ),
+          const SizedBox(height: 12),
+
+          // Итого к оплате
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: _glassCardDecoration(),
+            child: Row(
+              children: [
+                Text(
+                  'К оплате:',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${_grandTotalEur.toStringAsFixed(0)} €',
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    color: scheme.onSurface,
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: _busy ? null : () => _savePassengerOrder(selectedTrip),
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 16),
+          const SizedBox(height: 14),
+
+          _GoldCtaButton(
+            label: 'Оплатить и получить билет',
+            leadingIcon: Icons.check_circle_rounded,
+            busy: _busy,
+            onTap: _payAndIssueTicket,
           ),
-          child: _busy
-              ? const SizedBox(
-                  height: 20,
-                  width: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(
-                  isPublish
-                      ? 'Опубликовать ордер'
-                      : 'Подтвердить быструю бронь',
+          const SizedBox(height: 16),
+        ],
+
+        // Посадочный QR-код (превью до оплаты / активный билет после оплаты)
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: _glassCardDecoration(),
+          child: Column(
+            children: [
+              Text(
+                _isPaid
+                    ? 'Ваш посадочный QR-код готов!'
+                    : 'Предпросмотр QR-кода билета',
+                style: textTheme.labelLarge?.copyWith(
+                  color: _isPaid ? scheme.primary : scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w800,
                 ),
+              ),
+              const SizedBox(height: 12),
+              TicketQrCode(
+                data: 'TMD-$_ticketNumber-$_originShort-$_destShort-$_formattedSeats',
+                size: _isPaid ? 156 : 112,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Покажите QR-код водителю при посадке · $_originAddressCtrlText',
+                style: textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              if (_isPaid) ...[
+                const SizedBox(height: 14),
+                _GoldCtaButton(
+                  label: 'К списку заявок',
+                  onTap: () => context.pop(),
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );
   }
 
+  String get _originAddressCtrlText => _originAddressCtrl.text.trim();
+
+  /// Форма для Посылок / Трала / Трансфера (с живой картой и вводом адресов отправки/прибытия)
   Widget _buildCargoOrTransferForm() {
     final weightLabel = switch (_serviceType) {
       'parcels' => 'Вес посылки (кг)',
       'tral' => 'Масса автомобиля (кг)',
       _ => 'Количество пассажиров',
+    };
+    final originAddrLabel = switch (_serviceType) {
+      'parcels' => 'Адрес отправки посылки (улица, дом)',
+      'tral' => 'Адрес погрузки автомобиля (улица, дом)',
+      _ => 'Адрес подачи трансфера (улица, дом)',
+    };
+    final destAddrLabel = switch (_serviceType) {
+      'parcels' => 'Адрес доставки посылки (улица, дом)',
+      'tral' => 'Адрес выгрузки автомобиля (улица, дом)',
+      _ => 'Адрес прибытия / терминал аэропорта',
     };
 
     return Form(
@@ -1046,58 +1600,28 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DropdownButtonFormField<String>(
-            initialValue: _originCity,
-            decoration: const InputDecoration(
-              labelText: 'Откуда (город)',
-              prefixIcon: Icon(Icons.trip_origin_rounded),
-            ),
-            items: [
-              for (final city in _allCities)
-                DropdownMenuItem(value: city, child: Text(city)),
-            ],
-            onChanged: (v) {
-              if (v != null) setState(() => _originCity = v);
-            },
-            validator: (v) =>
-                v == _destinationCity ? 'Города не должны совпадать' : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _originAddressCtrl,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Адрес подачи / забора',
-              prefixIcon: Icon(Icons.my_location_rounded),
-            ),
-            validator: (v) => _validateRequiredAddress(v, 'адрес подачи'),
+          _buildServiceTabs(),
+          const SizedBox(height: 12),
+          _buildEmbeddedMap(),
+          const SizedBox(height: 12),
+          _buildRouteAddressCards(
+            originAddrLabel: originAddrLabel,
+            destAddrLabel: destAddrLabel,
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
-            initialValue: _destinationCity,
+            initialValue: _departureDate,
             decoration: const InputDecoration(
-              labelText: 'Куда (город / аэропорт)',
-              prefixIcon: Icon(Icons.location_on_outlined),
+              labelText: 'Дата отправки / подачи',
+              prefixIcon: Icon(Icons.calendar_today_rounded),
             ),
             items: [
-              for (final city in _allCities)
-                DropdownMenuItem(value: city, child: Text(city)),
+              for (final date in _dateChoices)
+                DropdownMenuItem(value: date, child: Text(date)),
             ],
             onChanged: (v) {
-              if (v != null) setState(() => _destinationCity = v);
+              if (v != null) setState(() => _departureDate = v);
             },
-            validator: (v) =>
-                v == _originCity ? 'Выберите другой пункт назначения' : null,
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _destAddressCtrl,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Адрес доставки / терминал',
-              prefixIcon: Icon(Icons.flag_outlined),
-            ),
-            validator: (v) => _validateRequiredAddress(v, 'адрес доставки'),
           ),
           const SizedBox(height: 10),
           Row(
@@ -1160,27 +1684,45 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _busy ? null : _submitCargoOrTransferOrder,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-            child: _busy
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Оформить заявку'),
+          _GoldCtaButton(
+            label: 'Оформить заявку',
+            busy: _busy,
+            onTap: _submitCargoOrTransferOrder,
           ),
         ],
       ),
     );
   }
+
+  BoxDecoration _glassCardDecoration() {
+    return BoxDecoration(
+      color: const Color(0xFF141A24).withValues(alpha: 0.94),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
+    );
+  }
+
+  InputDecoration _compactInlineDecoration({
+    required IconData icon,
+    required Color iconColor,
+    required String hint,
+  }) {
+    return InputDecoration(
+      isDense: true,
+      filled: false,
+      hintText: hint,
+      prefixIcon: Icon(icon, size: 17, color: iconColor),
+      prefixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      contentPadding: const EdgeInsets.symmetric(vertical: 4),
+    );
+  }
 }
 
-class _FiveStepProgressBar extends StatelessWidget {
-  const _FiveStepProgressBar({
+class _StepProgressBar extends StatelessWidget {
+  const _StepProgressBar({
     required this.currentStep,
     required this.onStepTap,
   });
@@ -1192,27 +1734,216 @@ class _FiveStepProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Row(
-      children: List.generate(5, (index) {
+      children: List.generate(4, (index) {
         final active = index <= currentStep;
         return Expanded(
           child: Pressable(
             onTap: () => onStepTap(index),
             child: Padding(
-              padding: EdgeInsets.only(right: index < 4 ? 6 : 0),
+              padding: EdgeInsets.only(right: index < 3 ? 6 : 0),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                height: 5,
+                duration: const Duration(milliseconds: 240),
+                height: 4,
                 decoration: BoxDecoration(
                   color: active
                       ? scheme.primary
-                      : scheme.outlineVariant.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(100),
+                      : Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(99),
                 ),
               ),
             ),
           ),
         );
       }),
+    );
+  }
+}
+
+class _GoldCtaButton extends StatelessWidget {
+  const _GoldCtaButton({
+    required this.label,
+    required this.onTap,
+    this.leadingIcon,
+    this.busy = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final IconData? leadingIcon;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Pressable(
+      onTap: busy ? null : onTap,
+      child: Container(
+        height: 52,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFFE485), Color(0xFFE6A72C)],
+          ),
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.gold.withValues(alpha: 0.35),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Center(
+          child: busy
+              ? const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: AppColors.goldInk,
+                  ),
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (leadingIcon != null) ...[
+                      Icon(leadingIcon, size: 19, color: AppColors.goldInk),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      label,
+                      style: textTheme.titleSmall?.copyWith(
+                        color: AppColors.goldInk,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: AppColors.goldInk,
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AmenityTag extends StatelessWidget {
+  const _AmenityTag({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13.5, color: AppColors.mist),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: AppColors.mist,
+                fontWeight: FontWeight.w600,
+              ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TicketInfoLine extends StatelessWidget {
+  const _TicketInfoLine({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: AppColors.mist),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PaymentOptionTile extends StatelessWidget {
+  const _PaymentOptionTile({
+    required this.title,
+    required this.selected,
+    required this.trailing,
+    required this.onTap,
+  });
+
+  final String title;
+  final bool selected;
+  final Widget trailing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Pressable(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: selected
+              ? AppColors.gold.withValues(alpha: 0.12)
+              : const Color(0xFF141A24),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selected
+                ? scheme.primary
+                : Colors.white.withValues(alpha: 0.11),
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              selected
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_off_rounded,
+              size: 20,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ),
+            trailing,
+          ],
+        ),
+      ),
     );
   }
 }
