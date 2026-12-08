@@ -6,14 +6,32 @@ import '../models/trip_model.dart';
 import '../widgets/error_view.dart';
 import '../widgets/trip_card.dart';
 
-/// Экран каталога рейсов (L4 Задание 4.3: три состояния loading / error + retry / data).
-class TripsScreen extends StatelessWidget {
+/// Экран каталога рейсов (L4–L5: три состояния + серверный поиск и пагинация loadMore).
+class TripsScreen extends StatefulWidget {
   const TripsScreen({super.key});
+
+  @override
+  State<TripsScreen> createState() => _TripsScreenState();
+}
+
+class _TripsScreenState extends State<TripsScreen> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submitSearch(String query) {
+    context.read<TripModel>().load(search: query);
+  }
 
   @override
   Widget build(BuildContext context) {
     final model = context.watch<TripModel>();
     final items = model.filteredTrips;
+    final showTail = model.hasMore && model.serviceFilter == 'all';
 
     final Widget body;
     if (model.isLoading) {
@@ -24,13 +42,28 @@ class TripsScreen extends StatelessWidget {
         onRetry: () => context.read<TripModel>().load(),
       );
     } else if (items.isEmpty) {
-      body = const Center(child: Text('Рейсы по выбранному фильтру не найдены'));
+      body = const Center(
+        child: Text('Рейсы по выбранному фильтру не найдены'),
+      );
     } else {
       body = ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        itemCount: items.length,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+        itemCount: items.length + (showTail ? 1 : 0),
         separatorBuilder: (_, _) => const SizedBox(height: 12),
         itemBuilder: (context, index) {
+          if (index == items.length) {
+            context.read<TripModel>().loadMore();
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                ),
+              ),
+            );
+          }
           final trip = items[index];
           return TripCard(
             key: ValueKey(trip.id),
@@ -54,8 +87,32 @@ class TripsScreen extends StatelessWidget {
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              controller: _searchCtrl,
+              textInputAction: TextInputAction.search,
+              onSubmitted: _submitSearch,
+              decoration: InputDecoration(
+                hintText: 'Поиск города или перевозчика на сервере...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                isDense: true,
+                suffixIcon: model.searchQuery.isNotEmpty ||
+                        _searchCtrl.text.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Сбросить поиск',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          _submitSearch('');
+                        },
+                      )
+                    : null,
+              ),
+            ),
+          ),
           SizedBox(
-            height: 48,
+            height: 44,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
