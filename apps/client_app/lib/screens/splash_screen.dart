@@ -6,7 +6,12 @@ import 'package:go_router/go_router.dart';
 
 /// Загрузочный экран приложения transfer.md, воссозданный в точности по референсу.
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({
+    super.key,
+    this.nextRoute = '/login',
+  });
+
+  final String nextRoute;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -32,7 +37,7 @@ class _SplashScreenState extends State<SplashScreen>
     _progressCtrl.forward();
     _navTimer = Timer(const Duration(milliseconds: 2350), () {
       if (mounted) {
-        context.go('/login');
+        context.go(widget.nextRoute);
       }
     });
   }

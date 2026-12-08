@@ -3,7 +3,12 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
+import '../data/auth_api.dart';
+import '../data/result.dart';
+import '../models/order_model.dart';
+import '../models/trip_model.dart';
 import '../widgets/pressable.dart';
 
 /// Первый экран приложения transfer.md — вход и регистрация по референсу nanobanana 3.
@@ -26,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   _LoginMethod _method = _LoginMethod.email;
   bool _obscurePassword = true;
   bool _isRegister = false;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -36,22 +42,36 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _submit() {
-    if (!_formKey.currentState!.validate()) return;
-    final identity = _method == _LoginMethod.email
+  Future<void> _submit() async {
+    if (_busy || !_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+
+    final email = _method == _LoginMethod.email
         ? _emailCtrl.text.trim()
-        : _phoneCtrl.text.trim();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isRegister
-              ? 'Аккаунт создан! Добро пожаловать, ${_nameCtrl.text.trim()}!'
-              : 'Добро пожаловать, $identity!',
-        ),
-      ),
-    );
-    // go, НЕ push: экран login уходит из стека, кнопка «Назад» туда не вернёт
-    context.go('/');
+        : '${_phoneCtrl.text.replaceAll(RegExp(r'\D'), '')}@phone.transfer.md';
+    final password = _passCtrl.text;
+    final name = _nameCtrl.text.trim().isEmpty
+        ? 'Клиент transfer.md'
+        : _nameCtrl.text.trim();
+
+    setState(() => _busy = true);
+    final auth = context.read<AuthApi>();
+    final result = _isRegister
+        ? await auth.register(email, password, name)
+        : await auth.login(email, password);
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    switch (result) {
+      case Ok():
+        context.read<TripModel>().load();
+        context.read<OrderModel>().load();
+        context.go('/');
+      case Err(:final msg):
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+    }
   }
 
   Future<void> _showForgotPasswordDialog() async {
@@ -469,7 +489,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                                   // Золотая градиентная кнопка «Войти →»
                                   Pressable(
-                                    onTap: _submit,
+                                    onTap: _busy ? null : _submit,
                                     child: Container(
                                       height: 54,
                                       decoration: BoxDecoration(
@@ -495,28 +515,40 @@ class _LoginScreenState extends State<LoginScreen> {
                                           ),
                                         ],
                                       ),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            _isRegister
-                                                ? 'Зарегистрироваться'
-                                                : 'Войти',
-                                            style: textTheme.titleMedium
-                                                ?.copyWith(
-                                              color: scheme.onPrimary,
-                                              fontWeight: FontWeight.w800,
+                                      child: _busy
+                                          ? Center(
+                                              child: SizedBox(
+                                                width: 22,
+                                                height: 22,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2.4,
+                                                  color: scheme.onPrimary,
+                                                ),
+                                              ),
+                                            )
+                                          : Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Text(
+                                                  _isRegister
+                                                      ? 'Зарегистрироваться'
+                                                      : 'Войти',
+                                                  style: textTheme.titleMedium
+                                                      ?.copyWith(
+                                                    color: scheme.onPrimary,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Icon(
+                                                  Icons.arrow_forward_rounded,
+                                                  size: 20,
+                                                  color: scheme.onPrimary,
+                                                ),
+                                              ],
                                             ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Icon(
-                                            Icons.arrow_forward_rounded,
-                                            size: 20,
-                                            color: scheme.onPrimary,
-                                          ),
-                                        ],
-                                      ),
                                     ),
                                   ),
                                 ],

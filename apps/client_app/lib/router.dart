@@ -44,21 +44,22 @@ CustomTransitionPage<void> _buildTransitionPage({
   );
 }
 
-/// Карта маршрутов приложения transfer.md (L3):
+/// Карта маршрутов приложения transfer.md (L3–L5):
 /// /splash и /login вне shell-а, 4 постоянные вкладки под StatefulShellRoute.indexedStack,
 /// фиксированный маршрут 'new' строго перед ':id'.
-final GoRouter router = GoRouter(
-  initialLocation: '/splash',
-  routes: [
-    GoRoute(
-      path: '/splash',
-      pageBuilder: (context, state) => _buildTransitionPage(
-        state: state,
-        child: const SplashScreen(),
-        beginOffset: Offset.zero,
-        duration: const Duration(milliseconds: 260),
-      ),
-    ),
+/// На L5 решение о стартовом маршруте принимает main() по наличию JWT в TokenStore.
+GoRouter createAppRouter({bool loggedIn = false}) => GoRouter(
+      initialLocation: '/splash',
+      routes: [
+        GoRoute(
+          path: '/splash',
+          pageBuilder: (context, state) => _buildTransitionPage(
+            state: state,
+            child: SplashScreen(nextRoute: loggedIn ? '/' : '/login'),
+            beginOffset: Offset.zero,
+            duration: const Duration(milliseconds: 260),
+          ),
+        ),
     GoRoute(
       path: '/login',
       pageBuilder: (context, state) => _buildTransitionPage(
@@ -173,3 +174,5 @@ final GoRouter router = GoRouter(
     ),
   ],
 );
+
+GoRouter router = createAppRouter();
