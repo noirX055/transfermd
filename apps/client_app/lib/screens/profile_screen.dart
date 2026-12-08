@@ -4,12 +4,10 @@ import 'package:provider/provider.dart';
 
 import '../data/auth_api.dart';
 import '../data/mapbox_config.dart';
-import '../data/mock_order_repository.dart';
-import '../data/mock_trip_repository.dart';
 import '../models/order_model.dart';
 import '../widgets/order_card.dart';
 
-/// Экран профиля (L4 Задание 7.2: содержит переключатель «Симулировать сбой сети»).
+/// Экран профиля transfer.md (L5: переключатель симуляции сбоя удалён вместе с mock-ом, logout очищает JWT).
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -18,7 +16,6 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  bool _simulateError = false;
 
   Future<void> _configureMapboxToken() async {
     final ctrl = TextEditingController(text: MapboxConfig.runtimeToken);
@@ -172,23 +169,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: _configureMapboxToken,
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  secondary: Icon(
-                    Icons.wifi_off_rounded,
-                    color: _simulateError ? scheme.error : scheme.onSurfaceVariant,
-                  ),
-                  title: const Text('Симулировать сбой сети'),
-                  subtitle: const Text(
-                    'Демонстрация состояния Err + кнопки «Повторить» (L4)',
-                  ),
-                  value: _simulateError,
-                  onChanged: (value) {
-                    setState(() => _simulateError = value);
-                    context.read<MockTripRepository>().simulateError = value;
-                    context.read<MockOrderRepository>().simulateError = value;
-                  },
                 ),
               ],
             ),
